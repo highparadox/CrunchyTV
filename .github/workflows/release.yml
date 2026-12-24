@@ -1,0 +1,103 @@
+name: Release (.ipk)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate manifests and JavaScript syntax
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            node scripts/check.js --tag "${GITHUB_REF_NAME}"
+          else
+            npm run check
+          fi
+
+      - name: Package .ipk
+        run: npm run package
+
+      - name: Prepare package and checksums
+        id: pkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./app/appinfo.json').version")"
+          IPK="com.crunchytv.app_${VERSION}_all.ipk"
+          test -f "dist/${IPK}"
+          (cd dist && sha256sum "${IPK}" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "ipk_name=${IPK}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: crunchytv-release-${{ steps.pkg.outputs.version }}
+          path: |
+            dist/*.ipk
+            dist/SHA256SUMS.txt
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          IPK_NAME="${{ steps.pkg.outputs.ipk_name }}"
+          IPK_PATH="dist/${IPK_NAME}"
+          SUMS_PATH="dist/SHA256SUMS.txt"
+          NOTES_PATH="dist/release-notes.md"
+          SHA256="$(awk '{print $1}' "$SUMS_PATH")"
+
+          PRERELEASE_ARGS=()
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE_ARGS+=(--prerelease)
+          fi
+
+          {
+            printf '### Instalação rápida\n\n'
+            printf '1. Baixe `%s` abaixo.\n' "$IPK_NAME"
+            printf '2. Instale na TV LG webOS com Developer Mode / CLI:\n'
+            printf '   ```bash\n'
+            printf '   ares-install -d tv %s\n' "$IPK_NAME"
+            printf '   ares-launch -d tv com.crunchytv.app\n'
+            printf '   ```\n\n'
+            printf '**SHA-256:** `%s`\n' "$SHA256"
+          } > "$NOTES_PATH"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPK_PATH" "$SUMS_PATH" --clobber
+          else
+            gh release create "$TAG" "$IPK_PATH" "$SUMS_PATH" \
+              --verify-tag \
+              --title "CrunchyTV ${TAG}" \
+              -F "$NOTES_PATH" \
+              --generate-notes \
+              "${PRERELEASE_ARGS[@]}"
+          fi

@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Package-Standalone_.ipk-161618?style=flat-square&labelColor=242428&color=3A3A40" alt="Standalone .ipk" />
   <img src="https://img.shields.io/badge/Player-Shaka_4.11.0_%2B_Widevine-161618?style=flat-square&labelColor=242428&color=3A3A40" alt="Shaka Player 4.11.0 + Widevine" />
   <img src="https://img.shields.io/badge/Backend-webOS_JS_Service-161618?style=flat-square&labelColor=242428&color=3A3A40" alt="webOS JS Service" />
-  <img src="https://img.shields.io/badge/Release-v1.0.0-161618?style=flat-square&labelColor=242428&color=F47521" alt="Release v1.0.0" />
+  <a href="https://github.com/highparadox/CrunchyTV/releases/latest"><img src="https://img.shields.io/github/v/release/highparadox/CrunchyTV?label=Release&style=flat-square&labelColor=242428&color=F47521" alt="Última Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-161618?style=flat-square&labelColor=242428&color=3A3A40" alt="License: MIT" /></a>
 </p>
 
@@ -140,16 +140,35 @@ O **CrunchyTV** é um cliente independente desenvolvido para oferecer uma experi
 - **CLI oficial webOS:** `npm install -g @webos-tools/cli`
 - **TV LG webOS** com **Developer Mode** ou **Homebrew Channel / acesso SSH** configurado via `ares-setup-device`
 
-### Passo a passo
+### Opção 1 — Baixar `.ipk` pronto (Releases)
+
+1. Baixe o arquivo `com.crunchytv.app_<versão>_all.ipk` (e opcionalmente o `SHA256SUMS.txt`) na página de **[Releases](https://github.com/highparadox/CrunchyTV/releases/latest)**.
+2. Instale e inicie na TV configurada (substitua `tv` pelo alias do seu dispositivo):
 
 ```bash
-# 1. Empacotar frontend e JS Service em dist/
-ares-package app service -o dist
+# Instalar na TV
+ares-install -d tv com.crunchytv.app_1.0.0_all.ipk
 
-# 2. Instalar na TV configurada (substitua "tv" pelo alias do seu dispositivo)
+# Iniciar o aplicativo
+ares-launch -d tv com.crunchytv.app
+```
+
+### Opção 2 — Empacotar localmente a partir do código-fonte
+
+```bash
+# 1. Instalar o CLI do webOS (devDependency)
+npm ci
+
+# 2. Validar manifestos e sintaxe JS
+npm run check
+
+# 3. Empacotar frontend e JS Service em dist/
+npm run package
+
+# 4. Instalar na TV configurada (substitua "tv" pelo alias do seu dispositivo)
 ares-install -d tv dist/com.crunchytv.app_1.0.0_all.ipk
 
-# 3. Iniciar o aplicativo na TV
+# 5. Iniciar o aplicativo na TV
 ares-launch -d tv com.crunchytv.app
 ```
 
@@ -189,6 +208,12 @@ O serviço local **`com.crunchytv.app.service`** roda em Node.js diretamente na 
 
 ```text
 CrunchyTV/
+├── .github/
+│   └── workflows/
+│       ├── ci.yml                # Build e validação do .ipk em push/PR na main
+│       └── release.yml           # Publicação automática do .ipk em tags v*.*.*
+├── scripts/
+│   └── check.js                  # Validação de manifestos, versão e sintaxe JS
 ├── app/
 │   ├── appinfo.json              # Manifesto webOS (id, versão, memória e assets)
 │   ├── index.html                # AppFrame, abas, overlays e view do Player
