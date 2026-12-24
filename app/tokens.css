@@ -1,0 +1,255 @@
+/* CrunchyTV — Design System Tokens (1080p Dark Theme)
+ * 10-Foot UI design tokens, typography scale and spring curves (1920x1080).
+ * Native system sans-serif stack only (zero proprietary fonts/assets).
+ */
+
+:root {
+  /* ---------- Color Palette (Dark Theme) ---------- */
+  --color-black: #000000;
+  --color-white: #FFFFFF;
+
+  --color-system-gray: #8E8E93;
+  --color-system-gray-2: #636366;
+  --color-system-gray-3: #48484A;
+  --color-system-gray-4: #3A3A3C;
+  --color-system-gray-5: #2C2C2E;
+  --color-system-gray-5-hc: #363638;
+  --color-system-gray-6: #1C1C1E;
+
+  --color-system-green: #30D158;
+  --color-system-red: #FF4245;
+  --color-system-blue: #0091FF;
+  --color-system-pink: #FF375F;
+  --color-alert-destructive: rgb(247, 38, 44);
+  --color-alert-destructive-40: rgba(247, 38, 44, 0.40);
+  --color-gray-92: rgb(235, 235, 235);
+  --brand-accent: #F47521;
+
+  /* Labels */
+  --label-primary: #FFFFFF;
+  --label-secondary: rgba(255, 255, 255, 0.50);
+  --label-tertiary: rgba(255, 255, 255, 0.30);
+  --label-quaternary: rgba(255, 255, 255, 0.20);
+  --label-primary-reversed: #000000;
+
+  --hc-primary: #FFFFFF;
+  --hc-secondary: rgba(255, 255, 255, 0.85);
+  --hc-tertiary: rgba(255, 255, 255, 0.75);
+  --hc-quaternary: rgba(255, 255, 255, 0.55);
+
+  --text-100: #FFFFFF;
+  --text-70: rgba(255, 255, 255, 0.70);
+  --text-60: rgba(255, 255, 255, 0.60);
+  --text-40: rgba(255, 255, 255, 0.40);
+
+  /* Fills & Platters */
+  --fill-primary: rgba(120, 120, 128, 0.36);
+  --fill-secondary: rgba(120, 120, 128, 0.32);
+  --fill-tertiary: rgba(118, 118, 128, 0.24);
+  --fill-quaternary: rgba(118, 118, 128, 0.18);
+
+  --settings-button-platter: rgba(255, 255, 255, 0.10);
+  --button-disabled-copy: rgba(255, 255, 255, 0.20);
+  --semi: rgba(255, 255, 255, 0.40);
+  --semi-50: rgba(255, 255, 255, 0.20);
+  --accessory: rgba(255, 255, 255, 0.50);
+
+  /* Hairlines & Materials */
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-hc: rgba(255, 255, 255, 0.32);
+
+  --material-regular-dark: rgba(44, 44, 46, 0.86);
+  --material-medium-dark: rgba(38, 38, 38, 0.95);
+  --material-medium-dark-opaque: rgb(38, 38, 38);
+  --material-semi-dark: rgba(0, 0, 0, 0.40);
+  --material-ultra-light: rgba(255, 255, 255, 0.90);
+
+  /* ---------- Safe Area & Layout (1920x1080) ---------- */
+  --screen-width: 1920px;
+  --screen-height: 1080px;
+  --safe-x: 80px;
+  --safe-y: 60px;
+  --safe-width: 1760px;
+  --safe-height: 960px;
+  --rail-gap-x: 40px;
+  --rail-gap-y: 109px;
+  --main-tab-top: 137px;
+
+  /* ---------- Radii ---------- */
+  --radius-none: 0px;
+  --radius-xs: 16px;
+  --radius-s: 18px;
+  --radius-m: 20px;
+  --radius-l: 24px;
+  --radius-xl: 28px;
+  --radius-xxl: 32px;
+  --radius-pill: 999px;
+  --radius-sidebar-pill: 30px;
+  --radius-sidebar-expanded: 52px;
+  --radius-sidebar-item: 33px;
+  --radius-profile-switcher: 48px;
+
+  /* ---------- Typography (1080p, native sans-serif stack) ---------- */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", "Helvetica Neue", Arial, sans-serif;
+
+  --type-title1-size: 76px;
+  --type-title1-lh: 96px;
+  --type-title2-size: 57px;
+  --type-title2-lh: 66px;
+  --type-title3-size: 48px;
+  --type-title3-lh: 56px;
+  --type-headline-size: 38px;
+  --type-headline-lh: 46px;
+  --type-subtitle1-size: 38px;
+  --type-subtitle1-lh: 46px;
+  --type-callout-size: 31px;
+  --type-callout-lh: 38px;
+  --type-body-size: 29px;
+  --type-body-lh: 36px;
+  --type-caption1-size: 25px;
+  --type-caption1-lh: 32px;
+  --type-caption2-size: 23px;
+  --type-caption2-lh: 30px;
+  --type-caption3-size: 21px;
+  --type-caption3-lh: 28px;
+
+  /* ---------- Spring Durations ---------- */
+  --dur-spring-shelf: 890ms;
+  --dur-spring-shelf-slow: 740ms;
+  --dur-spring-material: 410ms;
+  --dur-spring-search-kbd: 450ms;
+  --dur-spring-search-input: 430ms;
+  --dur-spring-menu: 430ms;
+  --dur-spring-checkmark: 430ms;
+  --dur-spring-press-shrink: 300ms;
+  --dur-spring-press-bounce: 300ms;
+  --dur-spring-profile-hide: 500ms;
+  --dur-spring-profile-hide-full: 1620ms;
+  --dur-spring-bounce: 500ms;
+  --dur-spring-card-close: 530ms;
+
+  /* ---------- Focus & Route Durations ---------- */
+  --dur-focus-in: 85ms;
+  --dur-focus-out: 230ms;
+  --dur-press: 80ms;
+  --dur-focus-btn-in: 100ms;
+  --dur-focus-btn-out: 200ms;
+  --dur-focus-pill-in: 75ms;
+  --dur-focus-pill-out: 150ms;
+
+  --dur-route-tab-in: 300ms;
+  --dur-route-tab-out: 150ms;
+  --route-tab-distance: 250px;
+  --dur-route-epic: 400ms;
+  --route-epic-slide: 100px;
+  --dur-route-modal-push: 400ms;
+  --dur-route-modal-pop: 100ms;
+  --dur-route-player: 300ms;
+
+  /* ---------- Spring Curves (cubic-bezier fallbacks) ---------- */
+  --spring-shelf: cubic-bezier(0, 0.5, 0.5, 1);
+  --spring-shelf-slow: cubic-bezier(0.17, 0.5, 0.5, 1);
+  --spring-material: cubic-bezier(0.25, 0.5, 0.5, 1);
+  --spring-search-kbd: cubic-bezier(0.33, 0.5, 0.5, 1);
+  --spring-search-input: cubic-bezier(0.17, 0.5, 0.5, 1);
+  --spring-menu: cubic-bezier(0.25, 0.5, 0.5, 1);
+  --spring-checkmark: cubic-bezier(0.25, 0.5, 0.5, 1);
+  --spring-press-shrink: cubic-bezier(0.5, 0.5, 1, 1);
+  --spring-press-bounce: cubic-bezier(0.33, 0.3, 0.8, 0.8);
+  --spring-profile-hide: cubic-bezier(0, 0.65, 0.35, 1);
+  --spring-bounce: cubic-bezier(0.22, 1.15, 0.36, 1);
+  --spring-card-close: cubic-bezier(0.22, 1.02, 0.36, 1);
+}
+
+/* ---------- Spring Curves (CSS linear(...) with fallback immediately before) ---------- */
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    /* SpringAnimParams — damping 30 / stiffness 150 / mass 1 (890ms) */
+    --spring-shelf: cubic-bezier(0, 0.5, 0.5, 1);
+    --spring-shelf: linear(0, 0.0724, 0.2097, 0.3516, 0.4776, 0.5829, 0.6686, 0.7373, 0.7921, 0.8355, 0.8699, 0.8971, 0.9187, 0.9357, 0.9492, 0.9598, 0.9682, 0.9749, 0.9802, 0.9843, 0.9876, 0.9902, 0.9923, 0.9939, 1);
+
+    /* SpringAnimParamsSlow — damping 20 / stiffness 100 / mass 1 (740ms) */
+    --spring-shelf-slow: cubic-bezier(0.17, 0.5, 0.5, 1);
+    --spring-shelf-slow: linear(0, 0.0388, 0.1274, 0.2367, 0.3494, 0.456, 0.5519, 0.6352, 0.7058, 0.7646, 0.813, 0.8522, 0.8838, 0.909, 0.9291, 0.9449, 0.9573, 0.967, 0.9745, 0.9804, 0.985, 0.9885, 0.9912, 0.9933, 1);
+
+    /* MaterialList — damping 30 / stiffness 250 / mass 1 (410ms) */
+    --spring-material: cubic-bezier(0.25, 0.5, 0.5, 1);
+    --spring-material: linear(0, 0.0308, 0.1042, 0.199, 0.3013, 0.4022, 0.4965, 0.5816, 0.6563, 0.7206, 0.7749, 0.8202, 0.8576, 0.888, 0.9126, 0.9323, 0.948, 0.9603, 0.9699, 0.9774, 0.9831, 0.9876, 0.9909, 0.9934, 1);
+
+    /* SearchKeyboard — damping 22 / stiffness 150 / mass 1 (450ms) */
+    --spring-search-kbd: cubic-bezier(0.33, 0.5, 0.5, 1);
+    --spring-search-kbd: linear(0, 0.023, 0.0802, 0.1577, 0.2452, 0.3356, 0.4241, 0.5074, 0.5837, 0.6522, 0.7125, 0.7647, 0.8095, 0.8473, 0.8789, 0.905, 0.9264, 0.9437, 0.9576, 0.9686, 0.9773, 0.984, 0.9891, 0.993, 1);
+
+    /* SearchInput — damping 33 / stiffness 280 / mass 1 (430ms) */
+    --spring-search-input: cubic-bezier(0.17, 0.5, 0.5, 1);
+    --spring-search-input: linear(0, 0.037, 0.1223, 0.2287, 0.3395, 0.4454, 0.5413, 0.6253, 0.6971, 0.7572, 0.8069, 0.8473, 0.88, 0.9062, 0.927, 0.9435, 0.9564, 0.9665, 0.9743, 0.9804, 0.9851, 0.9887, 0.9914, 0.9935, 1);
+
+    /* SidebarExpandCollapse / FilterPillCheckmark — damping 25 / stiffness 185 / mass 1 (430ms) */
+    --spring-menu: cubic-bezier(0.25, 0.5, 0.5, 1);
+    --spring-menu: linear(0, 0.0256, 0.0884, 0.1719, 0.2647, 0.359, 0.4498, 0.5341, 0.6101, 0.6772, 0.7355, 0.7853, 0.8274, 0.8625, 0.8915, 0.9152, 0.9343, 0.9497, 0.9619, 0.9716, 0.9791, 0.9849, 0.9893, 0.9926, 1);
+    --spring-checkmark: cubic-bezier(0.25, 0.5, 0.5, 1);
+    --spring-checkmark: linear(0, 0.0256, 0.0884, 0.1719, 0.2647, 0.359, 0.4498, 0.5341, 0.6101, 0.6772, 0.7355, 0.7853, 0.8274, 0.8625, 0.8915, 0.9152, 0.9343, 0.9497, 0.9619, 0.9716, 0.9791, 0.9849, 0.9893, 0.9926, 1);
+
+    /* FilterPillPressShrink — damping 300 / stiffness 50 / mass 1 (300ms clamped) */
+    --spring-press-shrink: cubic-bezier(0.5, 0.5, 1, 1);
+    --spring-press-shrink: linear(0, 0.0319, 0.0747, 0.1177, 0.1606, 0.2034, 0.2461, 0.2887, 0.3313, 0.3737, 0.4161, 0.4584, 0.5006, 0.5427, 0.5847, 0.6266, 0.6684, 0.7102, 0.7518, 0.7934, 0.8349, 0.8763, 0.9176, 0.9589, 1);
+
+    /* FilterPillPressBounce — damping 150 / stiffness 20 / mass 1 (300ms clamped) */
+    --spring-press-bounce: cubic-bezier(0.33, 0.3, 0.8, 0.8);
+    --spring-press-bounce: linear(0, 0.0238, 0.0642, 0.107, 0.1502, 0.1933, 0.2364, 0.2795, 0.3224, 0.3653, 0.4081, 0.4508, 0.4935, 0.5361, 0.5786, 0.6211, 0.6635, 0.7058, 0.748, 0.7902, 0.8323, 0.8743, 0.9163, 0.9582, 1);
+
+    /* ProfileSwitcherHide — damping 50 / stiffness 155 / mass 1 */
+    --spring-profile-hide: cubic-bezier(0, 0.65, 0.35, 1);
+    --spring-profile-hide: linear(0, 0.1429, 0.3125, 0.4504, 0.5608, 0.649, 0.7195, 0.7758, 0.8208, 0.8568, 0.8855, 0.9085, 0.9269, 0.9416, 0.9533, 0.9627, 0.9702, 0.9762, 0.9809, 0.9848, 0.9878, 0.9903, 0.9922, 0.9938, 1);
+
+    /* ShelfBounce — damping 20 / stiffness 200 / mass 1 (500ms, overshoot ~4.3%) */
+    --spring-bounce: cubic-bezier(0.22, 1.15, 0.36, 1);
+    --spring-bounce: linear(0, 0.0377, 0.1304, 0.2527, 0.3861, 0.5173, 0.6378, 0.7427, 0.8301, 0.8996, 0.9525, 0.9908, 1.0166, 1.0325, 1.0407, 1.0432, 1.0418, 1.038, 1.0327, 1.027, 1.0213, 1.016, 1.0115, 1.0076, 1);
+
+    /* ProductCardClose — damping 21 / stiffness 150 / mass 1 (530ms) */
+    --spring-card-close: cubic-bezier(0.22, 1.02, 0.36, 1);
+    --spring-card-close: linear(0, 0.0313, 0.1074, 0.2072, 0.316, 0.4243, 0.5259, 0.6174, 0.6971, 0.7649, 0.8213, 0.8671, 0.9036, 0.9322, 0.9541, 0.9706, 0.9827, 0.9913, 0.9972, 1.0011, 1.0034, 1.0047, 1.0053, 1.0053, 1);
+  }
+}
+
+/* ---------- Reduced Motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-focus-in: 1ms;
+    --dur-focus-out: 1ms;
+    --dur-press: 1ms;
+    --dur-focus-btn-in: 1ms;
+    --dur-focus-btn-out: 1ms;
+    --dur-focus-pill-in: 1ms;
+    --dur-focus-pill-out: 1ms;
+
+    --dur-spring-shelf: 740ms;
+    --spring-shelf: var(--spring-shelf-slow);
+    --dur-spring-menu: 1ms;
+    --dur-spring-profile-hide: 100ms;
+    --dur-spring-bounce: 1ms;
+    --dur-spring-card-close: 1ms;
+
+    --route-tab-distance: 0px;
+    --dur-route-tab-in: 150ms;
+    --dur-route-tab-out: 100ms;
+    --dur-route-epic: 150ms;
+    --route-epic-slide: 0px;
+    --dur-route-modal-push: 100ms;
+    --dur-route-modal-pop: 50ms;
+    --dur-route-player: 150ms;
+  }
+}
+
+/* ---------- Typography Utility Scale (1080p) ---------- */
+.t-title1 { font-size: var(--type-title1-size); line-height: var(--type-title1-lh); font-weight: 700; }
+.t-title2 { font-size: var(--type-title2-size); line-height: var(--type-title2-lh); font-weight: 700; }
+.t-title3 { font-size: var(--type-title3-size); line-height: var(--type-title3-lh); font-weight: 700; }
+.t-headline { font-size: var(--type-headline-size); line-height: var(--type-headline-lh); font-weight: 600; }
+.t-subtitle1 { font-size: var(--type-subtitle1-size); line-height: var(--type-subtitle1-lh); font-weight: 500; }
+.t-callout { font-size: var(--type-callout-size); line-height: var(--type-callout-lh); font-weight: 600; }
+.t-body { font-size: var(--type-body-size); line-height: var(--type-body-lh); font-weight: 400; }
+.t-caption1 { font-size: var(--type-caption1-size); line-height: var(--type-caption1-lh); font-weight: 500; }
+.t-caption2 { font-size: var(--type-caption2-size); line-height: var(--type-caption2-lh); font-weight: 400; }
+.t-caption3 { font-size: var(--type-caption3-size); line-height: var(--type-caption3-lh); font-weight: 400; }
+.t-tabular { font-variant-numeric: tabular-nums; }

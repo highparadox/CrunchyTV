@@ -1,0 +1,30 @@
+# Build & package outputs
+dist/
+*.ipk
+
+# Dependencies
+node_modules/
+
+# Logs & temp files
+*.log
+*.tmp
+npm-debug.log*
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local credentials, sessions & environment
+credentials.local.json
+session.json
+session.local.json
+.crunchytv/
+.env
+.env.*
+
+# Internal specs, agent config & debug captures
+specs/
+.agent/
+*_phase*.png
+debug_*.png

@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <title>CrunchyTV</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Splash / Loading -->
+  <div id="splashView" class="view active splash-view">
+    <img class="brand-logo-img" src="brandIcon.png" alt="CrunchyTV">
+    <div class="splash-title">Crunchy<span class="brand-accent">TV</span></div>
+    <div class="splash-sub" id="splashStatus"></div>
+  </div>
+
+  <!-- Login View (Device Code) -->
+  <div id="loginView" class="view login-view">
+    <div class="login-card">
+      <img class="brand-logo-img brand-logo-lg" src="brandIcon.png" alt="CrunchyTV">
+      <h1>Crunchy<span class="brand-accent">TV</span></h1>
+      <p class="login-desc">Acesse <strong>crunchyroll.com/activate</strong> no celular ou computador e digite o código abaixo.</p>
+      <div id="loginCode" class="login-code">------</div>
+      <div id="loginStatus" class="login-status">Gerando código de ativação...</div>
+      <div class="login-actions">
+        <button id="btnRegenCode" class="btn-action btn-solid" data-focusable="true">Gerar novo código</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main AppFrame (TabbedPage + SideMenu Morph Overlay) -->
+  <div id="shellView" class="view shell-view app-frame">
+    <div id="tabbedPage" class="tabbed-page">
+      <!-- HOME SUBVIEW (Hero Stage + Horizontal Shelf Stage) -->
+      <main id="homeView" class="subview home-view active">
+        <div class="hero-backdrop-layer">
+          <img id="heroBgA" class="hero-bg visible" alt="" decoding="async">
+          <img id="heroBgB" class="hero-bg" alt="" decoding="async">
+          <div class="hero-scrim-bottom"></div>
+          <div class="hero-scrim-left"></div>
+          <div id="homeFoldDim" class="home-fold-dim"></div>
+        </div>
+
+        <div id="homeCanvas" class="home-canvas">
+          <section id="heroStage" class="hero-stage">
+            <div id="heroContent" class="hero-content">
+              <div id="heroSkeleton" class="hero-skeleton" aria-hidden="true">
+                <div class="skel skel-title"></div>
+                <div class="skel skel-meta"></div>
+                <div class="skel skel-line"></div>
+                <div class="skel skel-line-short"></div>
+                <div class="skel-actions visible">
+                  <div class="skel skel-pill skel-pill-primary"></div>
+                  <div class="skel skel-pill skel-pill-secondary"></div>
+                </div>
+              </div>
+              <h1 id="heroTitle" class="hero-title"></h1>
+              <div id="heroMetaLine" class="hero-meta-line"></div>
+              <p id="heroDesc" class="hero-desc"></p>
+              <div class="hero-actions">
+                <button id="heroPlayBtn" class="btn-action btn-solid" data-focusable="true">
+                  <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4.5v15l13-7.5z" fill="currentColor"/></svg>
+                  <span id="heroPlayLabel">Assistir</span>
+                  <span id="heroBtnProgress" class="btn-progress-track" aria-hidden="true"><span id="heroBtnProgressFill" class="btn-progress-fill"></span></span>
+                </button>
+                <button id="heroInfoBtn" class="btn-action btn-glass" data-focusable="true">Detalhes</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="shelf-stage" id="shelfStage">
+            <div id="homeRails" class="rails-vertical-track"></div>
+          </section>
+        </div>
+      </main>
+
+      <!-- SEARCH SUBVIEW (display:none when inactive; input starts disabled) -->
+      <main id="searchView" class="subview search-view">
+        <div class="search-header">
+          <input id="searchInput" class="search-input" type="text" placeholder="Buscar animes ou filmes — pressione OK para digitar" autocomplete="off" disabled tabindex="-1" data-focusable="true">
+          <button id="searchClearBtn" class="btn-action btn-glass" data-focusable="true">Limpar</button>
+        </div>
+        <div class="search-hairline" aria-hidden="true"></div>
+        <h2 id="searchSectionTitle" class="section-heading">Populares no Brasil</h2>
+        <div id="searchStatus" class="search-status"></div>
+        <div id="searchGrid" class="poster-grid"></div>
+      </main>
+
+      <!-- WATCHLIST SUBVIEW (Minha Lista) -->
+      <main id="watchlistView" class="subview watchlist-view">
+        <div class="tab-page-header">
+          <h1 class="tab-page-title">Minha Lista</h1>
+          <div id="watchlistSubtitle" class="tab-page-sub"></div>
+        </div>
+        <div id="watchlistEmpty" class="profile-empty"></div>
+        <div id="watchlistGrid" class="poster-grid"></div>
+        <section id="watchlistCustomSection" class="rail is-active-rail is-hidden">
+          <h2 class="rail-title">Crunchylistas</h2>
+          <div class="rail-track-wrap">
+            <div id="watchlistCustomTrack" class="rail-track" data-rail-id="watchlist-custom"></div>
+          </div>
+        </section>
+      </main>
+
+      <!-- HISTORY SUBVIEW (Histórico) -->
+      <main id="historyView" class="subview history-view">
+        <div class="tab-page-header">
+          <h1 class="tab-page-title">Histórico</h1>
+          <div id="historySubtitle" class="tab-page-sub"></div>
+        </div>
+        <div id="historyEmpty" class="profile-empty"></div>
+        <div id="historyGrid" class="episode-grid-view"></div>
+      </main>
+
+      <!-- SERIES DETAIL SUBVIEW -->
+      <main id="seriesView" class="subview series-view">
+        <div class="series-backdrop-fixed">
+          <img id="seriesBg" class="series-bg-img" alt="" decoding="async">
+          <div class="series-scrim-3layer"></div>
+          <div id="seriesFoldDim" class="series-fold-dim"></div>
+        </div>
+
+        <div class="series-scroll" id="seriesScroll">
+          <section id="seriesHeroStage" class="series-hero-stage">
+            <div id="seriesHero" class="series-hero">
+              <div id="seriesHeroSkeleton" class="series-hero-skeleton" aria-hidden="true">
+                <div class="skel skel-title"></div>
+                <div class="skel skel-meta"></div>
+                <div class="skel skel-line"></div>
+                <div class="skel skel-line-short"></div>
+              </div>
+              <img id="seriesLogo" class="series-logo" alt="" decoding="async">
+              <h1 id="seriesTitle" class="series-title"></h1>
+              <div id="seriesMetaLine" class="series-meta-line"></div>
+              <p id="seriesDesc" class="series-desc"></p>
+              <div id="seriesActionsSkeleton" class="skel-actions" aria-hidden="true">
+                <div class="skel skel-pill skel-pill-primary"></div>
+                <div class="skel skel-circle"></div>
+              </div>
+              <div id="seriesActions" class="hero-actions">
+                <button id="seriesPlayBtn" class="btn-action btn-solid" data-focusable="true">
+                  <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4.5v15l13-7.5z" fill="currentColor"/></svg>
+                  <span id="seriesPlayLabel">Assistir</span>
+                  <span id="seriesBtnProgress" class="btn-progress-track" aria-hidden="true"><span id="seriesBtnProgressFill" class="btn-progress-fill"></span></span>
+                </button>
+                <button id="seriesWatchlistBtn" class="btn-circle-glass" data-focusable="true" aria-label="Minha lista" title="Minha lista"></button>
+              </div>
+            </div>
+          </section>
+
+          <div class="series-body">
+            <section class="series-seasons">
+              <div class="season-picker-bar">
+                <div id="seasonPickerSkeleton" class="skel skel-tab" aria-hidden="true"></div>
+                <div id="seasonPickerWrap" class="season-picker-wrap">
+                  <button id="seasonPickerBtn" class="season-picker-btn" type="button" data-focusable="true">
+                    <span id="seasonPickerLabel">Temporada 1</span>
+                    <svg id="seasonPickerChevron" class="season-picker-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M8 9l4-4 4 4M8 15l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="ep-rail-wrap">
+                <div id="episodeList" class="episode-list" data-rail-id="series-episodes"></div>
+              </div>
+            </section>
+
+            <section id="seriesRelatedSection" class="rail is-active-rail series-related">
+              <h2 class="rail-title">Mais como este</h2>
+              <div class="rail-track-wrap">
+                <div id="seriesRelatedTrack" class="rail-track" data-rail-id="series-related"></div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+
+      <!-- PROFILE HUB SUBVIEW (Conta) -->
+      <main id="profileView" class="subview profile-view">
+        <div class="profile-scroll" id="profileScroll">
+          <!-- Overview state (2-column settings layout) -->
+          <div id="profileOverview" class="settings-layout">
+            <section class="settings-help-col">
+              <div class="settings-profile-card">
+                <div class="profile-avatar-wrap">
+                  <img id="profileAvatarImg" class="profile-avatar-img" alt="" decoding="async">
+                  <span id="profileAvatarFallback" class="profile-avatar-fallback"></span>
+                </div>
+                <div class="profile-identity-text">
+                  <h1 id="profileHeading" class="profile-heading">Perfil</h1>
+                  <div id="profileSubline" class="profile-subline"></div>
+                </div>
+              </div>
+              <div class="settings-help-box">
+                <div id="settingsHelpTitle" class="settings-help-title">Conta CrunchyTV</div>
+                <p id="settingsHelpText" class="settings-help-text">Gerencie seu perfil ativo, suas listas sincronizadas e sua sessão na TV.</p>
+              </div>
+            </section>
+
+            <section class="settings-list-col">
+              <h2 class="settings-col-title">Conta</h2>
+              <div id="settingsList" class="settings-list">
+                <button id="btnSwitchProfile" class="settings-row-btn" type="button" data-focusable="true" data-help-title="Trocar perfil" data-help-text="Alterne entre os perfis sincronizados da sua conta Crunchyroll.">
+                  <span class="settings-row-label">Trocar perfil</span>
+                  <span id="settingsActiveProfileVal" class="settings-row-value"></span>
+                </button>
+                <button id="btnGoWatchlist" class="settings-row-btn" type="button" data-focusable="true" data-help-title="Minha Lista" data-help-text="Acesse rapidamente todos os animes salvos na sua fila.">
+                  <span class="settings-row-label">Minha Lista</span>
+                  <span id="settingsWatchlistCount" class="settings-row-value"></span>
+                </button>
+                <button id="btnGoHistory" class="settings-row-btn" type="button" data-focusable="true" data-help-title="Histórico recente" data-help-text="Veja e retome os últimos episódios assistidos neste perfil.">
+                  <span class="settings-row-label">Histórico recente</span>
+                  <span id="settingsHistoryCount" class="settings-row-value"></span>
+                </button>
+              </div>
+
+              <div id="settingsCustomListsWrap" class="settings-group is-hidden">
+                <h3 class="settings-group-title">Crunchylistas</h3>
+                <div id="settingsCustomLists" class="settings-list"></div>
+              </div>
+
+              <div class="settings-group">
+                <h3 class="settings-group-title">Sessão</h3>
+                <div class="settings-list">
+                  <button id="btnProfileLogout" class="settings-row-btn is-destructive" type="button" data-focusable="true" data-help-title="Sair da conta" data-help-text="Encerra a sessão atual neste aparelho e exibe o código de ativação para novo login.">
+                    <span class="settings-row-label">Sair da conta</span>
+                    <span class="settings-row-value">Desconectar</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Opened Crunchylista state (hidden until user selects a Crunchylista) -->
+          <div id="profileListDetail" class="profile-list-detail">
+            <div class="profile-list-header">
+              <h1 id="profileListTitle" class="profile-heading"></h1>
+              <div id="profileListCount" class="profile-subline"></div>
+            </div>
+            <div id="profileListEmpty" class="profile-empty"></div>
+            <div id="profileListGrid" class="poster-grid"></div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- SideMenu Overlay (morphs Trigger Pill <-> Left Panel without dimming or shifting page) -->
+    <aside id="sideMenu" class="side-menu state-hidden" aria-label="Menu lateral" aria-hidden="true">
+      <div id="sideMenuSurface" class="side-menu-surface">
+        <button id="sideMenuPill" class="side-menu-pill" type="button" aria-label="Abrir menu">
+          <span class="side-menu-pill-avatar">
+            <img id="sideMenuPillAvatarImg" class="side-menu-avatar-img" alt="" decoding="async">
+            <span id="sideMenuPillAvatarFallback" class="side-menu-avatar-fallback">P</span>
+          </span>
+        </button>
+
+        <div id="sideMenuExpanded" class="side-menu-expanded">
+          <button id="sideMenuProfileHeader" class="side-menu-header" type="button" data-focusable="true" data-menu-role="profile-header">
+            <span class="side-menu-header-avatar">
+              <img id="sideMenuHeaderAvatarImg" class="side-menu-avatar-img" alt="" decoding="async">
+              <span id="sideMenuHeaderAvatarFallback" class="side-menu-avatar-fallback">P</span>
+            </span>
+            <span class="side-menu-header-text">
+              <span id="sideMenuHeaderName" class="side-menu-header-name">Perfil</span>
+              <span class="side-menu-header-sub">Trocar perfil</span>
+            </span>
+          </button>
+
+          <div class="side-menu-divider" aria-hidden="true"></div>
+
+          <nav id="sideMenuItems" class="side-menu-items" aria-label="Seções">
+            <button class="side-menu-item" type="button" data-focusable="true" data-tab="search">
+              <span class="side-menu-item-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              </span>
+              <span class="side-menu-item-label">Busca</span>
+            </button>
+            <button class="side-menu-item is-active-tab" type="button" data-focusable="true" data-tab="home">
+              <span class="side-menu-item-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H14v-5.5h-4v5.5H5.5A1.5 1.5 0 0 1 4 19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+              </span>
+              <span class="side-menu-item-label">Início</span>
+            </button>
+            <button class="side-menu-item" type="button" data-focusable="true" data-tab="watchlist">
+              <span class="side-menu-item-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M6 4.5h12A1.5 1.5 0 0 1 19.5 6v14l-7.5-4.5L4.5 20V6A1.5 1.5 0 0 1 6 4.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+              </span>
+              <span class="side-menu-item-label">Minha Lista</span>
+            </button>
+            <button class="side-menu-item" type="button" data-focusable="true" data-tab="history">
+              <span class="side-menu-item-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12l3.2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <span class="side-menu-item-label">Histórico</span>
+            </button>
+            <button class="side-menu-item" type="button" data-focusable="true" data-tab="profile">
+              <span class="side-menu-item-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 19.5c0-3.4 3.1-5.5 7-5.5s7 2.1 7 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              </span>
+              <span class="side-menu-item-label">Conta</span>
+            </button>
+          </nav>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Modal / Overlay Layer (above AppFrame, below Player) -->
+  <div id="modalLayer" class="modal-layer" aria-hidden="true">
+    <!-- ProfileSwitcher Floating Panel -->
+    <div id="profileSwitcherOverlay" class="modal-overlay profile-switcher-overlay" aria-hidden="true">
+      <div id="profileSwitcherPanel" class="profile-switcher-panel" role="dialog" aria-label="Trocar perfil">
+        <div id="profileSwitcherGrid" class="profile-switcher-grid"></div>
+      </div>
+    </div>
+
+    <!-- Exit Confirmation Dialog -->
+    <div id="exitDialogOverlay" class="modal-overlay exit-dialog-overlay" aria-hidden="true">
+      <div id="exitDialogCard" class="exit-dialog-card" role="dialog" aria-modal="true" aria-labelledby="exitDialogTitle">
+        <h2 id="exitDialogTitle" class="exit-dialog-title">Sair do CrunchyTV?</h2>
+        <p class="exit-dialog-desc">Deseja encerrar o aplicativo agora?</p>
+        <div class="exit-dialog-actions">
+          <button id="btnExitCancel" class="btn-action btn-solid" data-focusable="true">Cancelar</button>
+          <button id="btnExitConfirm" class="btn-action btn-subtle-danger" data-focusable="true">Sair</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Season Picker Modal -->
+    <div id="seasonPickerOverlay" class="modal-overlay season-picker-overlay" aria-hidden="true">
+      <div id="seasonPickerModal" class="season-picker-modal" role="dialog" aria-modal="true" aria-label="Selecionar temporada">
+        <h2 class="season-picker-modal-title">Temporadas</h2>
+        <div id="seasonPickerList" class="season-picker-list" role="listbox"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fullscreen Player View (Cinema HUD) -->
+  <div id="playerView" class="view player-view">
+    <video id="video" playsinline></video>
+
+    <!-- Bottom Protection Scrim -->
+    <div id="playerProtectionScrim" class="player-protection-scrim" aria-hidden="true"></div>
+
+    <!-- Custom GPU-accelerated Subtitle Layer (never collides with HUD) -->
+    <div id="subLayer" class="sub-layer" aria-hidden="true">
+      <div id="subTop" class="sub-region sub-top"></div>
+      <div id="subBottom" class="sub-region sub-bottom"></div>
+    </div>
+
+    <!-- Transient Center Feedback Glyph (Play / Pause / -10s / +10s) -->
+    <div id="playerFeedback" class="player-feedback" aria-hidden="true"></div>
+
+    <div id="playerSpinner" class="player-spinner">
+      <div class="spinner-ring"></div>
+    </div>
+
+    <div id="playerError" class="player-error">
+      <div class="player-error-title" id="playerErrorTitle">Erro na reprodução</div>
+      <div class="player-error-msg" id="playerErrorMsg"></div>
+      <button id="btnPlayerErrorBack" class="btn-action btn-solid" data-focusable="true">Voltar</button>
+    </div>
+
+    <!-- Subtle Skip Intro / Credits button -->
+    <button id="skipBtn" class="skip-btn" data-focusable="true">Pular abertura</button>
+
+    <!-- Up Next card -->
+    <div id="upNextCard" class="up-next-card">
+      <img id="upNextThumb" class="up-next-thumb" alt="" decoding="async">
+      <div class="up-next-info">
+        <div class="up-next-eyebrow" id="upNextCountdown">Próximo episódio em 10s</div>
+        <div class="up-next-title" id="upNextTitle"></div>
+        <div class="up-next-actions">
+          <button id="btnUpNextPlay" class="btn-action btn-solid btn-compact" data-focusable="true">Assistir agora</button>
+          <button id="btnUpNextCancel" class="btn-action btn-glass btn-compact" data-focusable="true">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Menu (Audio & Subtitles / Quality) -->
+    <aside id="playerDrawer" class="player-drawer" aria-hidden="true">
+      <div class="drawer-header">
+        <h2 id="drawerTitle" class="drawer-title">Áudio e legendas</h2>
+        <button id="drawerCloseBtn" class="drawer-close" aria-label="Fechar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div id="drawerContent" class="drawer-content"></div>
+      <div id="drawerFooter" class="drawer-footer"></div>
+    </aside>
+
+    <!-- Minimal Cinema OSD -->
+    <div id="playerOsd" class="player-osd visible">
+      <div class="osd-top">
+        <div class="osd-titles">
+          <div id="osdSeries" class="osd-series"></div>
+          <div id="osdEpisode" class="osd-episode"></div>
+        </div>
+      </div>
+
+      <div class="osd-bottom">
+        <div class="osd-icons-row">
+          <button id="osdLangBtn" class="osd-icon-btn" data-focusable="true" aria-label="Áudio e legendas" title="Áudio e legendas">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8A2.5 2.5 0 0 1 17.5 17H11l-4.5 3.5V17h0A2.5 2.5 0 0 1 4 14.5v-8z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+              <path d="M8 9.5h8M8 13h5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button id="osdQualityBtn" class="osd-icon-btn" data-focusable="true" aria-label="Qualidade e informações" title="Qualidade e informações">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h9M17 7h3M4 17h3M11 17h9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+              <circle cx="15" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.9"/>
+              <circle cx="9" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.9"/>
+            </svg>
+          </button>
+          <button id="osdNextBtn" class="osd-icon-btn" data-focusable="true" aria-label="Próximo episódio" title="Próximo episódio">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 5.5v13L15.5 12z" fill="currentColor"/>
+              <path d="M18.5 5.5v13" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="osd-progress-row">
+          <span id="osdTimeCur" class="osd-time">0:00</span>
+          <div id="osdScrubber" class="osd-scrubber" data-focusable="true" role="slider" aria-label="Progresso">
+            <div class="osd-track-bg">
+              <div id="osdTrackBuf" class="osd-track-buf"></div>
+              <div id="osdTrackFill" class="osd-track-fill"></div>
+            </div>
+            <div id="osdThumb" class="osd-thumb"></div>
+          </div>
+          <span id="osdTimeRem" class="osd-time osd-time-right">0:00</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="vendor/shaka-player.compiled.js"></script>
+  <script src="js/bridge.js"></script>
+  <script src="js/nav.js"></script>
+  <script src="js/shell.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

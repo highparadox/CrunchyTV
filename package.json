@@ -1,0 +1,6 @@
+{
+  "name": "crunchytv",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone 10-Foot UI Crunchyroll client for LG webOS TV"
+}

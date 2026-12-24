@@ -1,0 +1,16 @@
+{
+  "id": "com.crunchytv.app",
+  "version": "1.0.0",
+  "vendor": "CrunchyTV",
+  "type": "web",
+  "main": "index.html",
+  "title": "CrunchyTV",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "splashBackground": "splashBackground.png",
+  "iconColor": "#161618",
+  "bgColor": "#161618",
+  "uiRevision": 2,
+  "disableBackHistoryAPI": true,
+  "requiredMemory": 250
+}

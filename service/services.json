@@ -1,0 +1,9 @@
+{
+  "id": "com.crunchytv.app.service",
+  "description": "CrunchyTV Standalone Backend Service",
+  "services": [
+    {
+      "name": "com.crunchytv.app.service"
+    }
+  ]
+}
