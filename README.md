@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/Player-Shaka_4.11.0_%2B_Widevine-161618?style=flat-square&labelColor=242428&color=3A3A40" alt="Shaka Player 4.11.0 + Widevine" />
   <img src="https://img.shields.io/badge/Backend-webOS_JS_Service-161618?style=flat-square&labelColor=242428&color=3A3A40" alt="webOS JS Service" />
   <img src="https://img.shields.io/badge/Release-v1.0.0-161618?style=flat-square&labelColor=242428&color=F47521" alt="Release v1.0.0" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-161618?style=flat-square&labelColor=242428&color=3A3A40" alt="License: MIT" /></a>
 </p>
 
 <p>
@@ -26,7 +27,7 @@
   <a href="#requisitos-e-instalação">Instalação</a> &middot;
   <a href="#arquitetura-e-serviços-luna">Arquitetura</a> &middot;
   <a href="#estrutura-do-projeto">Estrutura</a> &middot;
-  <a href="#aviso-legal-e-créditos">Licença</a>
+  <a href="#licença-créditos-e-aviso-legal">Licença</a>
 </p>
 
 </div>
@@ -211,6 +212,7 @@ CrunchyTV/
 │   ├── service.js                # Backend Node.js (auth, catálogo, perfil e playback)
 │   └── assToVtt.js               # Conversor .ass -> WebVTT sem dependências externas
 ├── store-assets/                 # Banners, ícones, capturas 1080p e demo em vídeo/WebP
+├── LICENSE                       # Licença MIT
 └── package.json
 ```
 
@@ -218,7 +220,10 @@ CrunchyTV/
 
 ---
 
-## Aviso Legal e Créditos
+## Licença, Créditos e Aviso Legal
+
+### Licença
+Este projeto é distribuído sob a **[Licença MIT](LICENSE)** — consulte o arquivo `LICENSE` para os termos completos.
 
 ### Aviso Legal
 Este é um projeto independente e **não oficial**, sem afiliação, patrocínio, aprovação ou vínculo comercial com a **Crunchyroll, LLC** ou a **LG Electronics Inc.**. O CrunchyTV não hospeda, fornece nem distribui conteúdo audiovisual — o uso do aplicativo requer uma conta válida da Crunchyroll.
@@ -228,3 +233,8 @@ Todas as ilustrações, pôsteres, miniaturas, avatares, nomes de séries e desc
 ### Créditos de Terceiros
 - **[Shaka Player 4.11.0](https://github.com/shaka-project/shaka-player)** — Copyright 2016 Google LLC (`SPDX-License-Identifier: Apache-2.0`), empacotado localmente em `app/vendor/shaka-player.compiled.js`.
 - **Closure Library** — incluída no bundle compilado do Shaka Player (`SPDX-License-Identifier: Apache-2.0`).
+
+---
+
+### Transparência
+Este projeto — incluindo código, refinamentos de arquitetura e interface, ilustrações fictícias usadas nas capturas de demonstração e documentação — foi desenvolvido com auxílio de **Inteligência Artificial**, com direção, revisão e validação realizadas em uma TV LG webOS real.
