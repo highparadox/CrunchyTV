@@ -213,7 +213,8 @@ CrunchyTV/
 │       ├── ci.yml                # Build e validação do .ipk em push/PR na main
 │       └── release.yml           # Publicação automática do .ipk em tags v*.*.*
 ├── scripts/
-│   └── check.js                  # Validação de manifestos, versão e sintaxe JS
+│   ├── check.js                  # Validação de manifestos, versão e sintaxe JS
+│   └── test.js                   # Suíte de testes unitários zero-dependência (Node 16+)
 ├── app/
 │   ├── appinfo.json              # Manifesto webOS (id, versão, memória e assets)
 │   ├── index.html                # AppFrame, abas, overlays e view do Player
@@ -227,6 +228,7 @@ CrunchyTV/
 │   │   └── shaka-player.compiled.js
 │   └── js/
 │       ├── bridge.js             # Cliente Luna Service Bus
+│       ├── dom.js                # Helpers DOM compartilhados (clearChildren, checkmark SVG)
 │       ├── nav.js                # Motor de foco geométrico e teclas remotas
 │       ├── shell.js              # TabbedPage, Menu Lateral morph e máquina de Back
 │       ├── player.js             # Shaka Player, Widevine DRM, WebVTT e HUD
@@ -234,6 +236,7 @@ CrunchyTV/
 ├── service/
 │   ├── package.json              # Manifesto do serviço webOS
 │   ├── services.json             # Registro de com.crunchytv.app.service
+│   ├── config.js                 # Constantes centralizadas de endpoints, headers e limites
 │   ├── service.js                # Backend Node.js (auth, catálogo, perfil e playback)
 │   └── assToVtt.js               # Conversor .ass -> WebVTT sem dependências externas
 ├── store-assets/                 # Banners, ícones, capturas 1080p e demo em vídeo/WebP
@@ -254,6 +257,10 @@ Este projeto é distribuído sob a **[Licença MIT](LICENSE)** — consulte o ar
 Este é um projeto independente e **não oficial**, sem afiliação, patrocínio, aprovação ou vínculo comercial com a **Crunchyroll, LLC** ou a **LG Electronics Inc.**. O CrunchyTV não hospeda, fornece nem distribui conteúdo audiovisual — o uso do aplicativo requer uma conta válida da Crunchyroll.
 
 Todas as ilustrações, pôsteres, miniaturas, avatares, nomes de séries e descrições presentes nas capturas de tela e no vídeo de demonstração em `store-assets/` são **criações originais e fictícias**, utilizadas exclusivamente para fins de demonstração visual sem material protegido por direitos autorais.
+
+### Avisos Operacionais e Limitações
+- **Risco operacional de endpoints e credenciais:** por se tratar de um cliente não oficial, o funcionamento depende de endpoints e credenciais de cliente da Crunchyroll que podem ser alterados, limitados ou revogados pela plataforma sem aviso prévio.
+- **Armazenamento local da sessão (`0600`):** os tokens de autenticação são salvos localmente na TV em arquivo de sessão (`session.json`) com permissão restrita `0600` (acesso exclusivo ao usuário do serviço). Ao selecionar **Conta &rarr; Sair da conta**, o *refresh token* é revogado na API e o arquivo local é removido.
 
 ### Créditos de Terceiros
 - **[Shaka Player 4.11.0](https://github.com/shaka-project/shaka-player)** — Copyright 2016 Google LLC (`SPDX-License-Identifier: Apache-2.0`), empacotado localmente em `app/vendor/shaka-player.compiled.js`.
