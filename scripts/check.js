@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const crypto = require('crypto');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
@@ -47,6 +48,28 @@ function listJsFiles(relDir) {
     .sort();
 }
 
+function verifyVendorChecksums() {
+  const sumsPath = path.join(rootDir, 'scripts', 'vendor.sha256');
+  if (!fs.existsSync(sumsPath)) {
+    throw new Error('Arquivo de checksums ausente: scripts/vendor.sha256');
+  }
+  const lines = fs
+    .readFileSync(sumsPath, 'utf8')
+    .split(/\r?\n/)
+    .filter((l) => l.trim() && !l.startsWith('#'));
+  for (const line of lines) {
+    const m = /^([0-9a-f]{64})\s+(\S+)/i.exec(line);
+    if (!m) throw new Error('Linha inválida em scripts/vendor.sha256: ' + line);
+    const actual = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(path.join(rootDir, m[2])))
+      .digest('hex');
+    if (actual.toLowerCase() !== m[1].toLowerCase()) {
+      throw new Error('Checksum divergente para ' + m[2] + ' (esperado ' + m[1] + ', obtido ' + actual + ')');
+    }
+  }
+}
+
 function main() {
   const rootPkg = readJson('package.json');
   const appInfo = readJson('app/appinfo.json');
@@ -91,6 +114,8 @@ function main() {
   if (!fs.existsSync(path.join(rootDir, shakaRelPath))) {
     throw new Error(`Dependência embutida ausente: ${shakaRelPath}`);
   }
+
+  verifyVendorChecksums();
 
   const rawTag = parseTagArg(process.argv.slice(2));
   if (rawTag) {
