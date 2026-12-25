@@ -732,6 +732,57 @@ test('concurrency: 401 retry skips redundant refresh if token already rotated', 
   assert.strictEqual(refreshCalls, 2);
 });
 
+test('concurrency: invalidate() aborts in-flight refresh so logout/switchProfile cannot be overwritten', async function () {
+  const state = {
+    accessToken: null,
+    refreshToken: 'ref-old',
+    expiresAt: 0,
+  };
+  let releaseFirst;
+  let persistedStale = false;
+  let callCount = 0;
+
+  const manager = svc.createTokenManager({
+    loadSession: function () { return state; },
+    skewMs: 120000,
+    refreshAccessToken: async function (_s, isCurrentEpoch) {
+      callCount += 1;
+      const myCall = callCount;
+      if (myCall === 1) {
+        await new Promise(function (resolve) { releaseFirst = resolve; });
+        if (isCurrentEpoch()) {
+          persistedStale = true;
+          state.accessToken = 'tok-stale';
+        }
+        return 'tok-stale';
+      }
+      state.accessToken = 'tok-profile-b';
+      state.expiresAt = Date.now() + 600000;
+      return state.accessToken;
+    },
+  });
+
+  const firstPromise = manager.ensureAccessToken(false);
+  assert.strictEqual(manager.isRefreshing(), true);
+
+  // Simulate logout/switchProfile while first refresh is still in flight
+  manager.invalidate();
+  assert.strictEqual(manager.isRefreshing(), false);
+  state.refreshToken = 'ref-profile-b';
+
+  // Start a new refresh for the new session
+  const secondPromise = manager.ensureAccessToken(false);
+  const secondResult = await secondPromise;
+  assert.strictEqual(secondResult, 'tok-profile-b');
+
+  // Now the old refresh resolves late: it must not persist or return stale token
+  releaseFirst();
+  await assert.rejects(firstPromise, /alterada/);
+  assert.strictEqual(persistedStale, false);
+  assert.strictEqual(state.accessToken, 'tok-profile-b');
+  assert.strictEqual(manager.isRefreshing(), false);
+});
+
 // ---------------- F. Import Safety ----------------
 
 test('import safety: requiring service/service.js does not create session.local.json', function () {

@@ -12,12 +12,13 @@
   var rows = [];
   var rowIndex = 0;
   var colIndex = 0;
-  var savedColByRowId = {};
+  var savedColByRowId = new Map();
 
   // Spatial state
   var activeScopeEl = null;
   var scopeOpts = {};
-  var railMemory = {}; // global fallback railId -> index
+  var railMemory = new Map(); // global fallback railId -> index
+  var scopeRailMemoryMap = null; // Map synced from scopeOpts.railMemory for true LRU
   var anchorCenter = null; // { x, y }
   var lastMoveAxis = null; // 'h' | 'v' | null
 
@@ -129,21 +130,21 @@
   }
 
   function activeRailMemoryMap() {
-    if (mode === 'spatial' && scopeOpts && scopeOpts.railMemory) {
-      return scopeOpts.railMemory;
+    if (mode === 'spatial' && scopeRailMemoryMap) {
+      return scopeRailMemoryMap;
     }
     return railMemory;
   }
 
-  function setBoundedRecord(obj, key, value, maxSize) {
-    if (!obj || !key) return;
-    if (Object.prototype.hasOwnProperty.call(obj, key)) {
-      delete obj[key];
+  function setBoundedMap(map, key, value, maxSize) {
+    if (!map || !key) return;
+    if (map.has(key)) {
+      map.delete(key);
     }
-    obj[key] = value;
-    var keys = Object.keys(obj);
-    while (keys.length > maxSize) {
-      delete obj[keys.shift()];
+    map.set(key, value);
+    while (map.size > maxSize) {
+      var oldestKey = map.keys().next().value;
+      map.delete(oldestKey);
     }
   }
 
@@ -155,8 +156,8 @@
     var items = getUsableFocusables(rail);
     var idx = items.indexOf(el);
     if (idx !== -1) {
-      setBoundedRecord(activeRailMemoryMap(), railId, idx, MAX_RAIL_MEMORY);
-      setBoundedRecord(railMemory, railId, idx, MAX_RAIL_MEMORY);
+      setBoundedMap(activeRailMemoryMap(), railId, idx, MAX_RAIL_MEMORY);
+      setBoundedMap(railMemory, railId, idx, MAX_RAIL_MEMORY);
     }
   }
 
@@ -224,7 +225,7 @@
     var row = rows[rowIndex];
     colIndex = Math.max(0, Math.min(row.elements.length - 1, nextCol));
     if (row.rememberCol) {
-      setBoundedRecord(savedColByRowId, row.id, colIndex, MAX_RAIL_MEMORY);
+      setBoundedMap(savedColByRowId, row.id, colIndex, MAX_RAIL_MEMORY);
     }
 
     var el = row.elements[colIndex];
@@ -243,6 +244,7 @@
     mode = 'matrix';
     activeScopeEl = null;
     scopeOpts = {};
+    scopeRailMemoryMap = null;
     anchorCenter = null;
     lastMoveAxis = null;
     blurActiveInput();
@@ -250,7 +252,7 @@
     onFocusChange = (opts && opts.onFocusChange) || null;
     onEdge = (opts && opts.onEdge) || null;
     if (opts && opts.resetMemory) {
-      savedColByRowId = {};
+      savedColByRowId.clear();
     }
     if (!rows.length) {
       clearPress();
@@ -302,8 +304,18 @@
     onEdge = scopeOpts.onEdge || null;
     anchorCenter = null;
     lastMoveAxis = null;
-    if (scopeOpts.resetMemory && scopeOpts.railMemory) {
-      Object.keys(scopeOpts.railMemory).forEach(function (k) { delete scopeOpts.railMemory[k]; });
+    if (scopeOpts.railMemory) {
+      if (scopeOpts.resetMemory) {
+        Object.keys(scopeOpts.railMemory).forEach(function (k) { delete scopeOpts.railMemory[k]; });
+        scopeRailMemoryMap = new Map();
+      } else {
+        scopeRailMemoryMap = new Map();
+        Object.keys(scopeOpts.railMemory).forEach(function (k) {
+          setBoundedMap(scopeRailMemoryMap, k, scopeOpts.railMemory[k], MAX_RAIL_MEMORY);
+        });
+      }
+    } else {
+      scopeRailMemoryMap = null;
     }
     blurActiveInput();
 
@@ -407,7 +419,7 @@
       if (targetRail && targetRail !== curRail) {
         var targetRailId = targetRail.getAttribute('data-rail-id');
         var mem = activeRailMemoryMap();
-        var savedIdx = targetRailId && mem[targetRailId] !== undefined ? mem[targetRailId] : undefined;
+        var savedIdx = targetRailId && mem.has(targetRailId) ? mem.get(targetRailId) : undefined;
         if (savedIdx !== undefined) {
           var targetItems = getUsableFocusables(targetRail);
           if (targetItems.length > 0) {
@@ -501,8 +513,8 @@
     if (direction === 'up') {
       if (rowIndex > 0) {
         var targetRowUp = rows[rowIndex - 1];
-        var targetColUp = targetRowUp.rememberCol && savedColByRowId[targetRowUp.id] !== undefined
-          ? savedColByRowId[targetRowUp.id]
+        var targetColUp = targetRowUp.rememberCol && savedColByRowId.has(targetRowUp.id)
+          ? savedColByRowId.get(targetRowUp.id)
           : 0;
         return applyMatrixFocus(rowIndex - 1, targetColUp);
       }
@@ -512,8 +524,8 @@
     if (direction === 'down') {
       if (rowIndex < rows.length - 1) {
         var targetRowDown = rows[rowIndex + 1];
-        var targetColDown = targetRowDown.rememberCol && savedColByRowId[targetRowDown.id] !== undefined
-          ? savedColByRowId[targetRowDown.id]
+        var targetColDown = targetRowDown.rememberCol && savedColByRowId.has(targetRowDown.id)
+          ? savedColByRowId.get(targetRowDown.id)
           : 0;
         return applyMatrixFocus(rowIndex + 1, targetColDown);
       }
@@ -702,7 +714,10 @@
     getMode: function () { return mode; },
     getRailMemory: function (railId) {
       var mem = activeRailMemoryMap();
-      return railId ? mem[railId] : Object.assign({}, mem);
+      if (railId) return mem.get(railId);
+      var out = {};
+      mem.forEach(function (val, key) { out[key] = val; });
+      return out;
     },
     getState: function () {
       var row = rows[rowIndex] || null;

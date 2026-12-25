@@ -803,6 +803,7 @@ function createTokenManager(deps) {
   const refreshFn = deps.refreshAccessToken;
   const skewMs = deps.skewMs !== undefined ? deps.skewMs : TOKEN_REFRESH_SKEW_MS;
   let refreshInFlight = null;
+  let sessionEpoch = 0;
 
   async function ensureAccessToken(forceRefresh, failedToken) {
     if (refreshInFlight) {
@@ -822,25 +823,40 @@ function createTokenManager(deps) {
       throw new Error('Sessão expirada ou não autenticado. Faça login via Código TV.');
     }
 
-    refreshInFlight = (async function () {
+    const epoch = sessionEpoch;
+    const isCurrentEpoch = function () {
+      return epoch === sessionEpoch;
+    };
+    const promise = (async function () {
       try {
-        return await refreshFn(s);
+        const token = await refreshFn(s, isCurrentEpoch);
+        if (!isCurrentEpoch()) {
+          throw new Error('Sessão alterada durante renovação do token.');
+        }
+        return token;
       } finally {
-        refreshInFlight = null;
+        if (refreshInFlight === promise) {
+          refreshInFlight = null;
+        }
       }
     })();
-    return refreshInFlight;
+    refreshInFlight = promise;
+    return promise;
   }
 
   return {
     ensureAccessToken: ensureAccessToken,
+    invalidate: function () {
+      sessionEpoch += 1;
+      refreshInFlight = null;
+    },
     isRefreshing: function () {
       return refreshInFlight !== null;
     },
   };
 }
 
-async function performTokenRefresh(s) {
+async function performTokenRefresh(s, isCurrentEpoch) {
   const form = new URLSearchParams({
     grant_type: 'refresh_token',
     refresh_token: s.refreshToken,
@@ -868,6 +884,9 @@ async function performTokenRefresh(s) {
         '): ' +
         ((json && (json.error_description || json.error || json.code)) || res.bodyText.slice(0, 160))
     );
+  }
+  if (isCurrentEpoch && !isCurrentEpoch()) {
+    throw new Error('Sessão alterada durante renovação do token.');
   }
   const updated = await applyTokenResponse(json);
   return updated.accessToken;
@@ -1217,6 +1236,7 @@ function registerService(service) {
           });
         } catch (e) { /* ignore */ }
       }
+      tokenManager.invalidate();
       message.respond(Object.assign({ returnValue: true }, publicSessionInfo(clearSession())));
     } catch (err) {
       message.respond({ returnValue: false, errorText: err.message || String(err) });
@@ -1383,6 +1403,7 @@ function registerService(service) {
         });
         return;
       }
+      tokenManager.invalidate();
       watchlistIdCache = new Set();
       const updated = await applyTokenResponse(json);
       message.respond(Object.assign({ returnValue: true }, publicSessionInfo(updated)));
