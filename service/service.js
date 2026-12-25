@@ -203,7 +203,7 @@ function hasExtraAllowedHost(extraAllowedHosts, host) {
   return false;
 }
 
-function isAllowedProxyHost(hostname, extraAllowedHosts) {
+function isStaticAllowedProxyHost(hostname) {
   const host = normalizeHostname(hostname);
   if (!host || net.isIP(host) !== 0 || isPrivateOrLoopbackHost(host)) {
     return false;
@@ -213,7 +213,40 @@ function isAllowedProxyHost(hostname, extraAllowedHosts) {
       return true;
     }
   }
+  return false;
+}
+
+function isAllowedProxyHost(hostname, extraAllowedHosts) {
+  const host = normalizeHostname(hostname);
+  if (!host || net.isIP(host) !== 0 || isPrivateOrLoopbackHost(host)) {
+    return false;
+  }
+  if (isStaticAllowedProxyHost(host)) {
+    return true;
+  }
   return hasExtraAllowedHost(extraAllowedHosts, host);
+}
+
+function getDynamicMediaHosts() {
+  const hosts = new Set();
+  if (activePlayback && activePlayback.mediaHosts) {
+    activePlayback.mediaHosts.forEach(function (h) {
+      const norm = normalizeHostname(h);
+      if (norm && net.isIP(norm) === 0 && !isPrivateOrLoopbackHost(norm)) {
+        hosts.add(norm);
+      }
+    });
+  }
+  const sess = loadSession();
+  if (sess && Array.isArray(sess.dynamicMediaHosts)) {
+    for (let i = 0; i < sess.dynamicMediaHosts.length; i += 1) {
+      const norm = normalizeHostname(sess.dynamicMediaHosts[i]);
+      if (norm && net.isIP(norm) === 0 && !isPrivateOrLoopbackHost(norm)) {
+        hosts.add(norm);
+      }
+    }
+  }
+  return hosts.size > 0 ? hosts : null;
 }
 
 function isAuthAllowedHost(hostname) {
@@ -308,10 +341,12 @@ function decompressBodyWithLimit(buffer, contentEncoding, maxBytes) {
       resolve(Buffer.concat(chunks, outBytes));
     });
 
-    stream.on('error', function () {
+    stream.on('error', function (err) {
       if (settled) return;
       settled = true;
-      if (buffer.length > limit) {
+      if (outBytes > 0) {
+        reject(err);
+      } else if (buffer.length > limit) {
         reject(bodyTooLargeError(limit));
       } else {
         resolve(buffer);
@@ -407,15 +442,22 @@ function doRawRequest(opts) {
           const rawBuf = Buffer.concat(chunks, totalBytes);
           decompressBodyWithLimit(rawBuf, resHeaders['content-encoding'], maxBytes)
             .then(function (decompressed) {
+              const skipTextDecode = Boolean(opts.binary) && res.statusCode !== 403;
               resolve({
                 status: res.statusCode || 0,
                 headers: resHeaders,
                 bodyBuf: decompressed,
-                bodyText: decompressed.toString('utf8'),
+                bodyText: skipTextDecode ? '' : decompressed.toString('utf8'),
                 elapsedMs: Date.now() - startTime,
               });
             })
             .catch(reject);
+        });
+
+        res.on('aborted', function () {
+          if (settled) return;
+          settled = true;
+          reject(new Error('Response stream aborted'));
         });
 
         res.on('error', function (err) {
@@ -472,6 +514,7 @@ async function fetchUrlWithRedirects(urlStr, opts) {
       body: body,
       timeoutMs: opts && opts.timeoutMs,
       maxBodyBytes: opts && opts.maxBodyBytes,
+      binary: Boolean(opts && opts.binary),
     });
 
     if (
@@ -663,6 +706,9 @@ function buildMultipartForm(fields) {
 // ---------------- Persistent Session Store ----------------
 
 function resolveSessionPath() {
+  if (process.env.CRUNCHYTV_TEST_MODE === '1' && process.env.CRUNCHYTV_SESSION_PATH) {
+    return String(process.env.CRUNCHYTV_SESSION_PATH);
+  }
   const candidates = [
     '/media/developer/crunchytv/session.json',
     path.join(os.homedir() || '/tmp', '.crunchytv', 'session.json'),
@@ -1725,6 +1771,14 @@ function registerService(service) {
         collectMediaHost(mediaHosts, normalizedSubtitles[i].url);
       }
 
+      const extraDynamic = Array.from(mediaHosts)
+        .filter(function (h) { return !isStaticAllowedProxyHost(h); })
+        .slice(0, 8);
+      const prevDynamic = loadSession().dynamicMediaHosts;
+      if (extraDynamic.length > 0 || (Array.isArray(prevDynamic) && prevDynamic.length > 0)) {
+        saveSession({ dynamicMediaHosts: extraDynamic });
+      }
+
       activePlayback = {
         episodeId: episodeId,
         playToken: data.token,
@@ -1867,7 +1921,7 @@ function registerService(service) {
       const payload = message.payload || {};
       const url = String(payload.url || '');
       const locale = String(payload.locale || '');
-      const activeMediaHosts = (activePlayback && activePlayback.mediaHosts) ? activePlayback.mediaHosts : null;
+      const activeMediaHosts = getDynamicMediaHosts();
 
       validateExternalUrl(url, { extraAllowedHosts: activeMediaHosts });
 
@@ -1903,10 +1957,7 @@ function registerService(service) {
       const payload = message.payload || {};
       const url = String(payload.url || '');
       const injectAuth = Boolean(payload.injectAuth);
-      const activeMediaHosts =
-        (!injectAuth && activePlayback && activePlayback.mediaHosts)
-          ? activePlayback.mediaHosts
-          : null;
+      const activeMediaHosts = !injectAuth ? getDynamicMediaHosts() : null;
 
       validateExternalUrl(url, {
         requireAuthHost: injectAuth,
@@ -1925,24 +1976,44 @@ function registerService(service) {
       }
 
       const method = String(payload.method || 'GET').toUpperCase();
+      const timeoutMs = Math.max(1000, Math.min(60000, Number(payload.timeoutMs) || REQUEST_TIMEOUT_MS));
+      const isBinary = !payload.unwrapWidevineJson;
       const reqHeaders = Object.assign({}, payload.headers || {});
       if (!reqHeaders['User-Agent'] && !reqHeaders['user-agent']) reqHeaders['User-Agent'] = DEFAULT_USER_AGENT;
       if (!reqHeaders['Accept-Encoding'] && !reqHeaders['accept-encoding']) reqHeaders['Accept-Encoding'] = ACCEPT_ENCODING;
+      let authToken = null;
       if (injectAuth) {
         deleteHeaderCI(reqHeaders, 'authorization');
-        const token = await ensureAccessToken(false);
-        reqHeaders.Authorization = 'Bearer ' + token;
+        authToken = await ensureAccessToken(false);
+        reqHeaders.Authorization = 'Bearer ' + authToken;
       }
 
-      const res = await fetchUrlWithRedirects(url, {
+      let res = await fetchUrlWithRedirects(url, {
         method: method,
         headers: reqHeaders,
         body: body,
-        timeoutMs: payload.timeoutMs || REQUEST_TIMEOUT_MS,
+        timeoutMs: timeoutMs,
         maxBodyBytes: MAX_BODY_BYTES,
         requireAuthHost: injectAuth,
         extraAllowedHosts: activeMediaHosts,
+        binary: isBinary,
       });
+
+      if (injectAuth && res.status === 401 && loadSession().refreshToken) {
+        authToken = await ensureAccessToken(true, authToken);
+        deleteHeaderCI(reqHeaders, 'authorization');
+        reqHeaders.Authorization = 'Bearer ' + authToken;
+        res = await fetchUrlWithRedirects(url, {
+          method: method,
+          headers: reqHeaders,
+          body: body,
+          timeoutMs: timeoutMs,
+          maxBodyBytes: MAX_BODY_BYTES,
+          requireAuthHost: true,
+          extraAllowedHosts: null,
+          binary: isBinary,
+        });
+      }
 
       let outBuf = res.bodyBuf;
       let unwrappedWidevine = false;

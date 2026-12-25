@@ -102,7 +102,7 @@ function main() {
     }
   }
 
-  const jsFiles = [...listJsFiles('app/js'), ...listJsFiles('service')];
+  const jsFiles = [...listJsFiles('app/js'), ...listJsFiles('service'), ...listJsFiles('scripts')];
   for (const relPath of jsFiles) {
     const fullPath = path.join(rootDir, relPath);
     execFileSync(process.execPath, ['--check', fullPath], { stdio: 'inherit' });

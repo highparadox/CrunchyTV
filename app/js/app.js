@@ -120,6 +120,7 @@
   var POLL_MIN_MS = 3000;
   var POLL_MAX_MS = 30000;
   var POLL_DEFAULT_MS = 5000;
+  var POLL_MAX_TRANSIENT_ERRORS = 3;
   var MAX_SERIES_SEED_CACHE = 180;
 
   var activeSeries = null;
@@ -1687,8 +1688,20 @@
     loginStatus.textContent = 'Aguardando ativação em crunchyroll.com/activate...';
 
     var intervalMs = normalizePollIntervalMs(init.interval);
+    var consecutiveErrors = 0;
 
-    function schedulePoll() {
+    function handleTransientError() {
+      consecutiveErrors += 1;
+      if (consecutiveErrors <= POLL_MAX_TRANSIENT_ERRORS) {
+        loginStatus.textContent = 'Instabilidade na rede; tentando novamente...';
+        schedulePoll(Math.min(POLL_MAX_MS, intervalMs * consecutiveErrors));
+        return;
+      }
+      stopDevicePoll();
+      loginStatus.textContent = 'Erro de rede ao verificar ativação. Clique em Gerar novo código.';
+    }
+
+    function schedulePoll(delayOverride) {
       if (runId !== pollRunId) return;
       pollTimer = setTimeout(async function () {
         pollTimer = null;
@@ -1698,20 +1711,30 @@
           poll = await bridge.call('deviceCodePoll', { deviceCode: init.deviceCode, deviceId: init.deviceId });
         } catch (err) {
           if (runId !== pollRunId) return;
-          stopDevicePoll();
-          loginStatus.textContent = 'Erro de rede ao verificar ativação. Clique em Gerar novo código.';
+          handleTransientError();
           return;
         }
         if (runId !== pollRunId) return;
         if (poll && poll.returnValue && poll.pending) {
+          consecutiveErrors = 0;
+          loginStatus.textContent = 'Aguardando ativação em crunchyroll.com/activate...';
           if (poll.interval !== undefined) {
             intervalMs = normalizePollIntervalMs(poll.interval);
           }
           schedulePoll();
           return;
         }
+        if (!poll || !poll.returnValue) {
+          if (!poll || !poll.status || poll.status >= 500 || poll.status === 429) {
+            handleTransientError();
+            return;
+          }
+          stopDevicePoll();
+          loginStatus.textContent = 'Código expirado. Clique em Gerar novo código.';
+          return;
+        }
         stopDevicePoll();
-        if (poll && poll.returnValue && poll.loggedIn) {
+        if (poll.loggedIn) {
           toast('Conectado com sucesso!');
           showTopView(shellView);
           initShellOnce();
@@ -1721,7 +1744,7 @@
         } else {
           loginStatus.textContent = 'Código expirado. Clique em Gerar novo código.';
         }
-      }, intervalMs);
+      }, delayOverride || intervalMs);
     }
 
     schedulePoll();

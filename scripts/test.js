@@ -6,11 +6,130 @@ const assert = require('assert');
 const EventEmitter = require('events');
 const fs = require('fs');
 const https = require('https');
+const os = require('os');
 const path = require('path');
+const vm = require('vm');
 const zlib = require('zlib');
+
+const tempSessionPath = path.join(os.tmpdir(), 'crunchytv-test-session-' + process.pid + '.json');
+process.env.CRUNCHYTV_SESSION_PATH = tempSessionPath;
 
 const { convertAssToVtt } = require('../service/assToVtt');
 const svc = require('../service/service');
+
+function requireFreshService() {
+  const svcPath = require.resolve('../service/service');
+  delete require.cache[svcPath];
+  return require(svcPath);
+}
+
+function createMockElement(tag, attrs) {
+  const attrMap = Object.assign({}, attrs || {});
+  const classes = new Set();
+  const children = [];
+  const el = {
+    tagName: String(tag || 'DIV').toUpperCase(),
+    id: attrMap.id || '',
+    disabled: false,
+    isConnected: true,
+    parentElement: null,
+    style: { setProperty: function () {} },
+    classList: {
+      add: function (c) { classes.add(c); },
+      remove: function (c) { classes.delete(c); },
+      contains: function (c) { return classes.has(c); },
+    },
+    setAttribute: function (k, v) {
+      attrMap[k] = String(v);
+      if (k === 'id') el.id = String(v);
+    },
+    getAttribute: function (k) {
+      return Object.prototype.hasOwnProperty.call(attrMap, k) ? attrMap[k] : null;
+    },
+    appendChild: function (child) {
+      child.parentElement = el;
+      children.push(child);
+      return child;
+    },
+    removeChild: function (child) {
+      const idx = children.indexOf(child);
+      if (idx !== -1) {
+        children.splice(idx, 1);
+        child.parentElement = null;
+      }
+      return child;
+    },
+    focus: function () {},
+    blur: function () {},
+    getBoundingClientRect: function () {
+      return { left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100 };
+    },
+    offsetWidth: 100,
+    offsetHeight: 100,
+    contains: function (target) {
+      let cur = target;
+      while (cur) {
+        if (cur === el) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    },
+    closest: function (selector) {
+      let cur = el;
+      while (cur) {
+        if (selector === '[data-rail-id]' && cur.getAttribute('data-rail-id') !== null) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+    querySelectorAll: function (selector) {
+      const out = [];
+      function walk(node) {
+        for (let i = 0; i < node._children.length; i += 1) {
+          const child = node._children[i];
+          if (selector === '[data-focusable="true"]' && child.getAttribute('data-focusable') === 'true') {
+            out.push(child);
+          } else if (selector === '.is-focused' && child.classList.contains('is-focused')) {
+            out.push(child);
+          }
+          walk(child);
+        }
+      }
+      walk(el);
+      return out;
+    },
+    _children: children,
+  };
+  Object.defineProperty(el, 'firstChild', {
+    get: function () { return children.length > 0 ? children[0] : null; },
+  });
+  return el;
+}
+
+function loadBrowserScript(relPath, customDoc) {
+  const code = fs.readFileSync(path.resolve(__dirname, '..', relPath), 'utf8');
+  const body = customDoc ? customDoc.body : createMockElement('body');
+  const doc = customDoc || {
+    body: body,
+    activeElement: null,
+    createElementNS: function (_ns, tag) { return createMockElement(tag); },
+    querySelectorAll: function (sel) { return body.querySelectorAll(sel); },
+    addEventListener: function () {},
+  };
+  const win = {
+    document: doc,
+    getComputedStyle: function () { return { display: 'block', visibility: 'visible' }; },
+    addEventListener: function () {},
+    setTimeout: setTimeout,
+    clearTimeout: clearTimeout,
+  };
+  win.window = win;
+  const ctx = vm.createContext(win);
+  vm.runInContext(code, ctx, { filename: relPath });
+  return { window: win, document: doc };
+}
 
 const tests = [];
 
@@ -630,6 +749,232 @@ test('memory: decompressBodyWithLimit rejects gzip bomb and accepts valid payloa
   }, /maximum allowed size/);
 });
 
+test('memory: doRawRequest rejects promptly on aborted response stream', async function () {
+  const origRequest = https.request;
+  try {
+    https.request = function (_opts, cb) {
+      const req = new EventEmitter();
+      req.destroy = function () {};
+      req.write = function () {};
+      req.end = function () {
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        res.headers = {};
+        res.destroy = function () {};
+        cb(res);
+        res.emit('aborted');
+      };
+      return req;
+    };
+
+    await rejectsWith(function () {
+      return svc.doRawRequest({
+        protocol: 'https:',
+        host: 'static.crunchyroll.com',
+        path: '/aborted.bin',
+        maxBodyBytes: 4096,
+      });
+    }, /aborted/);
+  } finally {
+    https.request = origRequest;
+  }
+});
+
+test('memory: decompressBodyWithLimit rejects corrupted gzip after partial output', async function () {
+  const crypto = require('crypto');
+  const bigRandom = crypto.randomBytes(64 * 1024);
+  const compressed = zlib.gzipSync(bigRandom);
+  const truncated = compressed.slice(0, Math.floor(compressed.length * 0.6));
+
+  await rejectsWith(function () {
+    return svc.decompressBodyWithLimit(truncated, 'gzip', 128 * 1024);
+  });
+
+  // Plain non-gzip text smaller than limit still preserves legacy fallback (outBytes === 0)
+  const plain = Buffer.from('plain text payload');
+  const fallback = await svc.decompressBodyWithLimit(plain, 'gzip', 1024);
+  assert.strictEqual(fallback.toString('utf8'), 'plain text payload');
+});
+
+test('security: proxyFetch with injectAuth retries once on 401 with rotated token', async function () {
+  const origRequest = https.request;
+  const authHeadersSeen = [];
+  try {
+    fs.writeFileSync(
+      tempSessionPath,
+      JSON.stringify({
+        deviceId: 'dev-test-1',
+        accessToken: 'tok-expired',
+        refreshToken: 'ref-1',
+        expiresAt: Date.now() + 600000,
+        accountId: 'acc-1',
+      }),
+      'utf8'
+    );
+
+    const freshSvc = requireFreshService();
+    const handlers = {};
+    freshSvc.registerService({
+      register: function (name, fn) { handlers[name] = fn; },
+    });
+
+    https.request = function (opts, cb) {
+      const req = new EventEmitter();
+      let reqBody = '';
+      req.destroy = function () {};
+      req.write = function (chunk) { reqBody += String(chunk); };
+      req.end = function () {
+        const res = new EventEmitter();
+        res.destroy = function () {};
+        if (opts.hostname === 'cr-license-proxy.prd.crunchyrollsvc.com') {
+          authHeadersSeen.push(opts.headers.Authorization || opts.headers.authorization);
+          if (authHeadersSeen.length === 1) {
+            res.statusCode = 401;
+            res.headers = { 'content-type': 'application/json' };
+            cb(res);
+            res.emit('data', Buffer.from('{"error":"unauthorized"}'));
+            res.emit('end');
+            return;
+          }
+          res.statusCode = 200;
+          res.headers = { 'content-type': 'application/octet-stream' };
+          cb(res);
+          res.emit('data', Buffer.from('license-ok'));
+          res.emit('end');
+          return;
+        }
+        if (opts.hostname === 'beta-api.crunchyroll.com' && opts.path === '/auth/v1/token') {
+          assert.ok(reqBody.indexOf('grant_type=refresh_token') !== -1);
+          res.statusCode = 200;
+          res.headers = { 'content-type': 'application/json' };
+          cb(res);
+          res.emit('data', Buffer.from(JSON.stringify({
+            access_token: 'tok-rotated',
+            refresh_token: 'ref-2',
+            expires_in: 300,
+            account_id: 'acc-1',
+          })));
+          res.emit('end');
+          return;
+        }
+        res.statusCode = 404;
+        res.headers = {};
+        cb(res);
+        res.emit('end');
+      };
+      return req;
+    };
+
+    const result = await invokeHandler(handlers, 'proxyFetch', {
+      url: 'https://cr-license-proxy.prd.crunchyrollsvc.com/v1/license/widevine',
+      method: 'POST',
+      injectAuth: true,
+    });
+    assert.strictEqual(result.returnValue, true);
+    assert.strictEqual(result.status, 200);
+    assert.deepStrictEqual(authHeadersSeen, ['Bearer tok-expired', 'Bearer tok-rotated']);
+    assert.strictEqual(Buffer.from(result.bodyBase64, 'base64').toString('utf8'), 'license-ok');
+  } finally {
+    https.request = origRequest;
+    if (fs.existsSync(tempSessionPath)) fs.unlinkSync(tempSessionPath);
+  }
+});
+
+test('security: startPlayback dynamic mediaHost works for getSubtitleVtt and stays blocked for injectAuth', async function () {
+  const origRequest = https.request;
+  try {
+    fs.writeFileSync(
+      tempSessionPath,
+      JSON.stringify({
+        deviceId: 'dev-test-2',
+        accessToken: 'tok-valid',
+        refreshToken: 'ref-2',
+        expiresAt: Date.now() + 600000,
+        accountId: 'acc-1',
+      }),
+      'utf8'
+    );
+
+    const freshSvc = requireFreshService();
+    const handlers = {};
+    freshSvc.registerService({
+      register: function (name, fn) { handlers[name] = fn; },
+    });
+
+    const sampleAss = [
+      '[Events]',
+      'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+      'Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Legenda dinamica',
+    ].join('\n');
+
+    https.request = function (opts, cb) {
+      const req = new EventEmitter();
+      req.destroy = function () {};
+      req.write = function () {};
+      req.end = function () {
+        const res = new EventEmitter();
+        res.destroy = function () {};
+        if (opts.hostname === 'cr-play-service.prd.crunchyrollsvc.com') {
+          res.statusCode = 200;
+          res.headers = { 'content-type': 'application/json' };
+          cb(res);
+          res.emit('data', Buffer.from(JSON.stringify({
+            url: 'https://partner-cdn.example.net/manifest.mpd',
+            token: 'play-tok-xyz',
+            audioLocale: 'ja-JP',
+            subtitles: {
+              'pt-BR': { url: 'https://partner-cdn.example.net/sub.ass', format: 'ass' },
+            },
+            versions: [],
+          })));
+          res.emit('end');
+          return;
+        }
+        if (opts.hostname === 'partner-cdn.example.net' && opts.path === '/sub.ass') {
+          res.statusCode = 200;
+          res.headers = { 'content-type': 'text/plain' };
+          cb(res);
+          res.emit('data', Buffer.from(sampleAss));
+          res.emit('end');
+          return;
+        }
+        res.statusCode = 404;
+        res.headers = {};
+        cb(res);
+        res.emit('end');
+      };
+      return req;
+    };
+
+    const startRes = await invokeHandler(handlers, 'startPlayback', { episodeId: 'EP123' });
+    assert.strictEqual(startRes.returnValue, true);
+
+    const persisted = JSON.parse(fs.readFileSync(tempSessionPath, 'utf8'));
+    assert.ok(Array.isArray(persisted.dynamicMediaHosts));
+    assert.ok(persisted.dynamicMediaHosts.indexOf('partner-cdn.example.net') !== -1);
+
+    const subRes = await invokeHandler(handlers, 'getSubtitleVtt', {
+      url: 'https://partner-cdn.example.net/sub.ass',
+      locale: 'pt-BR',
+    });
+    assert.strictEqual(subRes.returnValue, true);
+    assert.strictEqual(subRes.cueCount, 1);
+    assert.ok(subRes.vtt.indexOf('Legenda dinamica') !== -1);
+
+    const authAttempt = await invokeHandler(handlers, 'proxyFetch', {
+      url: 'https://partner-cdn.example.net/sub.ass',
+      injectAuth: true,
+    });
+    assert.strictEqual(authAttempt.returnValue, false);
+    assert.ok(/Host is not in allowlist|Auth injection is not allowed/.test(authAttempt.errorText));
+
+    await invokeHandler(handlers, 'stopPlayback', { reason: 'test_cleanup' });
+  } finally {
+    https.request = origRequest;
+    if (fs.existsSync(tempSessionPath)) fs.unlinkSync(tempSessionPath);
+  }
+});
+
 // ---------------- E. Concurrency (Token Refresh Mutex) ----------------
 
 test('concurrency: 6 parallel ensureAccessToken calls share 1 refresh', async function () {
@@ -783,7 +1128,112 @@ test('concurrency: invalidate() aborts in-flight refresh so logout/switchProfile
   assert.strictEqual(manager.isRefreshing(), false);
 });
 
-// ---------------- F. Import Safety ----------------
+// ---------------- F. Frontend Helpers & Navigation ----------------
+
+test('frontend/dom: clearChildren and makeCheckmarkSvg work safely without innerHTML', function () {
+  const env = loadBrowserScript('app/js/dom.js');
+  const dom = env.window.CrunchyDom;
+  assert.ok(dom && typeof dom.clearChildren === 'function' && typeof dom.makeCheckmarkSvg === 'function');
+
+  const container = createMockElement('div');
+  container.appendChild(createMockElement('span'));
+  container.appendChild(createMockElement('span'));
+  assert.strictEqual(container._children.length, 2);
+  dom.clearChildren(container);
+  assert.strictEqual(container._children.length, 0);
+
+  const svg = dom.makeCheckmarkSvg();
+  assert.strictEqual(svg.tagName, 'SVG');
+  assert.strictEqual(svg.getAttribute('viewBox'), '0 0 24 24');
+  assert.strictEqual(svg.getAttribute('class'), 'drawer-check');
+  assert.strictEqual(svg.getAttribute('aria-hidden'), 'true');
+  assert.strictEqual(svg._children.length, 1);
+  assert.strictEqual(svg._children[0].tagName, 'PATH');
+  assert.strictEqual(svg._children[0].getAttribute('d'), 'M5 12.5l4.5 4.5L19 7.5');
+});
+
+test('frontend/nav: Map LRU evicts oldest entry even with numeric string rail IDs', function () {
+  const env = loadBrowserScript('app/js/nav.js');
+  const nav = env.window.CrunchyNav;
+  const scope = createMockElement('div', { id: 'homeView' });
+  env.document.body.appendChild(scope);
+
+  const railButtons = [];
+  for (let i = 0; i <= 164; i += 1) {
+    const rail = createMockElement('div', { 'data-rail-id': String(i) });
+    const btn0 = createMockElement('button', { 'data-focusable': 'true' });
+    const btn1 = createMockElement('button', { 'data-focusable': 'true' });
+    rail.appendChild(btn0);
+    rail.appendChild(btn1);
+    scope.appendChild(rail);
+    railButtons.push([btn0, btn1]);
+  }
+
+  nav.setScope(scope, { initialEl: railButtons[0][0] });
+  for (let i = 0; i < 160; i += 1) {
+    nav.focusElement(railButtons[i][1]);
+  }
+  // Touch "0" to make it most recently used before adding 5 new rails ("160".."164")
+  nav.focusElement(railButtons[0][0]);
+  for (let i = 160; i <= 164; i += 1) {
+    nav.focusElement(railButtons[i][1]);
+  }
+
+  const mem = nav.getRailMemory();
+  assert.strictEqual(Object.keys(mem).length, 160);
+  assert.strictEqual(mem['0'], 0);
+  assert.strictEqual(mem['1'], undefined);
+  assert.strictEqual(mem['2'], undefined);
+  assert.strictEqual(mem['3'], undefined);
+  assert.strictEqual(mem['4'], undefined);
+  assert.strictEqual(mem['5'], undefined);
+  assert.strictEqual(mem['6'], 1);
+  assert.strictEqual(mem['164'], 1);
+});
+
+test('frontend/nav: scope railMemory stays synced in-place across modal open/close and resetMemory', function () {
+  const env = loadBrowserScript('app/js/nav.js');
+  const nav = env.window.CrunchyNav;
+  const view = createMockElement('div', { id: 'seriesView' });
+  const modal = createMockElement('div', { id: 'seasonPickerModal' });
+  env.document.body.appendChild(view);
+  env.document.body.appendChild(modal);
+
+  const outsideBtn = createMockElement('button', { 'data-focusable': 'true' });
+  view.appendChild(outsideBtn);
+
+  const rail = createMockElement('div', { 'data-rail-id': 'rail-a' });
+  const b0 = createMockElement('button', { 'data-focusable': 'true' });
+  const b1 = createMockElement('button', { 'data-focusable': 'true' });
+  const b2 = createMockElement('button', { 'data-focusable': 'true' });
+  rail.appendChild(b0);
+  rail.appendChild(b1);
+  rail.appendChild(b2);
+  view.appendChild(rail);
+
+  const mBtn = createMockElement('button', { 'data-focusable': 'true' });
+  modal.appendChild(mBtn);
+
+  const entry = { railMemory: {} };
+  nav.setScope(view, { railMemory: entry.railMemory, initialEl: outsideBtn });
+  nav.focusElement(b2);
+  // Must stay synced in-place without calling getRailMemory() first
+  assert.strictEqual(entry.railMemory['rail-a'], 2);
+
+  // Open modal without snapshot, then restore view scope on a non-rail control
+  nav.setScope(modal, { initialEl: mBtn });
+  nav.setScope(view, { railMemory: entry.railMemory, initialEl: outsideBtn });
+  assert.strictEqual(nav.getRailMemory('rail-a'), 2);
+  assert.strictEqual(entry.railMemory['rail-a'], 2);
+
+  // Reset memory clears both backing object and internal Map
+  nav.setScope(view, { railMemory: entry.railMemory, resetMemory: true, initialEl: outsideBtn });
+  assert.strictEqual(Object.keys(entry.railMemory).length, 0);
+  assert.strictEqual(Object.keys(nav.getRailMemory()).length, 0);
+  assert.strictEqual(nav.getRailMemory('rail-a'), undefined);
+});
+
+// ---------------- G. Import Safety ----------------
 
 test('import safety: requiring service/service.js does not create session.local.json', function () {
   const localSessionPath = path.resolve(__dirname, '..', 'service', 'session.local.json');
@@ -795,16 +1245,22 @@ test('import safety: requiring service/service.js does not create session.local.
 async function run() {
   let passed = 0;
   let failed = 0;
-  for (let i = 0; i < tests.length; i += 1) {
-    const t = tests[i];
-    try {
-      await t.fn();
-      passed += 1;
-      console.log('PASS: ' + t.name);
-    } catch (err) {
-      failed += 1;
-      console.error('FAIL: ' + t.name);
-      console.error('  ' + (err && err.stack ? err.stack : err));
+  try {
+    for (let i = 0; i < tests.length; i += 1) {
+      const t = tests[i];
+      try {
+        await t.fn();
+        passed += 1;
+        console.log('PASS: ' + t.name);
+      } catch (err) {
+        failed += 1;
+        console.error('FAIL: ' + t.name);
+        console.error('  ' + (err && err.stack ? err.stack : err));
+      }
+    }
+  } finally {
+    if (fs.existsSync(tempSessionPath)) {
+      fs.unlinkSync(tempSessionPath);
     }
   }
   console.log('\nTotal: ' + tests.length + ' | Passed: ' + passed + ' | Failed: ' + failed);

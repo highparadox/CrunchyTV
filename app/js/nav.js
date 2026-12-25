@@ -18,7 +18,9 @@
   var activeScopeEl = null;
   var scopeOpts = {};
   var railMemory = new Map(); // global fallback railId -> index
-  var scopeRailMemoryMap = null; // Map synced from scopeOpts.railMemory for true LRU
+  var scopeMemoryIndex = new WeakMap(); // external scopeOpts.railMemory obj -> LRU Map
+  var activeScopeRailMap = null;
+  var activeScopeRailObj = null;
   var anchorCenter = null; // { x, y }
   var lastMoveAxis = null; // 'h' | 'v' | null
 
@@ -130,22 +132,47 @@
   }
 
   function activeRailMemoryMap() {
-    if (mode === 'spatial' && scopeRailMemoryMap) {
-      return scopeRailMemoryMap;
+    if (mode === 'spatial' && activeScopeRailMap) {
+      return activeScopeRailMap;
     }
     return railMemory;
   }
 
-  function setBoundedMap(map, key, value, maxSize) {
+  function setBoundedMap(map, key, value, maxSize, mirrorObj) {
     if (!map || !key) return;
     if (map.has(key)) {
       map.delete(key);
     }
     map.set(key, value);
+    if (mirrorObj) {
+      mirrorObj[key] = value;
+    }
     while (map.size > maxSize) {
       var oldestKey = map.keys().next().value;
       map.delete(oldestKey);
+      if (mirrorObj) {
+        delete mirrorObj[oldestKey];
+      }
     }
+  }
+
+  function resolveScopeRailMap(obj, reset) {
+    if (!obj || typeof obj !== 'object') return null;
+    if (reset) {
+      Object.keys(obj).forEach(function (k) { delete obj[k]; });
+      var fresh = new Map();
+      scopeMemoryIndex.set(obj, fresh);
+      return fresh;
+    }
+    if (scopeMemoryIndex.has(obj)) {
+      return scopeMemoryIndex.get(obj);
+    }
+    var seeded = new Map();
+    Object.keys(obj).forEach(function (k) {
+      setBoundedMap(seeded, k, obj[k], MAX_RAIL_MEMORY, obj);
+    });
+    scopeMemoryIndex.set(obj, seeded);
+    return seeded;
   }
 
   function recordRailFocus(el) {
@@ -156,8 +183,10 @@
     var items = getUsableFocusables(rail);
     var idx = items.indexOf(el);
     if (idx !== -1) {
-      setBoundedMap(activeRailMemoryMap(), railId, idx, MAX_RAIL_MEMORY);
-      setBoundedMap(railMemory, railId, idx, MAX_RAIL_MEMORY);
+      if (mode === 'spatial' && activeScopeRailMap) {
+        setBoundedMap(activeScopeRailMap, railId, idx, MAX_RAIL_MEMORY, activeScopeRailObj);
+      }
+      setBoundedMap(railMemory, railId, idx, MAX_RAIL_MEMORY, null);
     }
   }
 
@@ -244,7 +273,8 @@
     mode = 'matrix';
     activeScopeEl = null;
     scopeOpts = {};
-    scopeRailMemoryMap = null;
+    activeScopeRailMap = null;
+    activeScopeRailObj = null;
     anchorCenter = null;
     lastMoveAxis = null;
     blurActiveInput();
@@ -304,18 +334,12 @@
     onEdge = scopeOpts.onEdge || null;
     anchorCenter = null;
     lastMoveAxis = null;
-    if (scopeOpts.railMemory) {
-      if (scopeOpts.resetMemory) {
-        Object.keys(scopeOpts.railMemory).forEach(function (k) { delete scopeOpts.railMemory[k]; });
-        scopeRailMemoryMap = new Map();
-      } else {
-        scopeRailMemoryMap = new Map();
-        Object.keys(scopeOpts.railMemory).forEach(function (k) {
-          setBoundedMap(scopeRailMemoryMap, k, scopeOpts.railMemory[k], MAX_RAIL_MEMORY);
-        });
-      }
+    if (scopeOpts.railMemory && typeof scopeOpts.railMemory === 'object') {
+      activeScopeRailObj = scopeOpts.railMemory;
+      activeScopeRailMap = resolveScopeRailMap(scopeOpts.railMemory, Boolean(scopeOpts.resetMemory));
     } else {
-      scopeRailMemoryMap = null;
+      activeScopeRailObj = null;
+      activeScopeRailMap = null;
     }
     blurActiveInput();
 
