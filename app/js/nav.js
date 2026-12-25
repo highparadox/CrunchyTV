@@ -44,12 +44,8 @@
       if (node.classList && node.classList.contains('is-hidden')) return false;
       node = node.parentElement;
     }
-    var rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return false;
-    try {
-      var style = global.getComputedStyle(el);
-      if (style.display === 'none' || style.visibility === 'hidden') return false;
-    } catch (e) { /* ignore */ }
+    if (el.offsetWidth <= 0 || el.offsetHeight <= 0) return false;
+    if (el.style && el.style.visibility === 'hidden') return false;
     return true;
   }
 
@@ -73,13 +69,14 @@
 
   function applyCardFocusScale(el) {
     if (!el || !el.classList) return;
-    if (el.classList.contains('card') || el.classList.contains('episode-card') || el.classList.contains('clist-card')) {
+    if (el.classList.contains('clist-card') && (!el.dataset || !el.dataset.scaleInit)) {
       var w = el.offsetWidth || 0;
       if (w > 40) {
         var focusScale = 1 + FOCUS_ZOOM_PX / w;
         var pressScale = 1 + (FOCUS_ZOOM_PX / 2) / w;
         el.style.setProperty('--focus-scale', focusScale.toFixed(4));
         el.style.setProperty('--press-scale', pressScale.toFixed(4));
+        if (el.dataset) el.dataset.scaleInit = '1';
       }
     }
   }
@@ -102,7 +99,11 @@
     }
   }
 
-  function clearFocusClass() {
+  function clearFocusClass(fullScan) {
+    if (!fullScan && currentFocusEl) {
+      currentFocusEl.classList.remove('is-focused');
+      return;
+    }
     var prev = document.querySelectorAll('.is-focused');
     for (var i = 0; i < prev.length; i += 1) {
       prev[i].classList.remove('is-focused');
@@ -134,13 +135,45 @@
     return railMemory;
   }
 
-  function recordRailFocus(el) {
-    var rail = getRailContainer(el);
+  function getRailFocusableItems(rail) {
+    if (!rail) return [];
+    var kids = rail.children;
+    var out = [];
+    for (var i = 0; i < kids.length; i += 1) {
+      var c = kids[i];
+      if (!c || !c.getAttribute) continue;
+      if (c.getAttribute('data-focusable') !== 'true') continue;
+      if (c.disabled || c.getAttribute('disabled') !== null) continue;
+      if (c.style && c.style.visibility === 'hidden') continue;
+      if (c.classList && c.classList.contains('is-hidden')) continue;
+      out.push(c);
+    }
+    if (out.length > 0) return out;
+    return getUsableFocusables(rail);
+  }
+
+  function recordRailFocus(el, railHint, idxHint) {
+    var rail = railHint !== undefined ? railHint : getRailContainer(el);
     if (!rail) return;
     var railId = rail.getAttribute('data-rail-id');
     if (!railId) return;
-    var items = getUsableFocusables(rail);
-    var idx = items.indexOf(el);
+    var idx = -1;
+    if (typeof idxHint === 'number' && idxHint >= 0) {
+      idx = idxHint;
+    } else {
+      var kids = rail.children;
+      var count = 0;
+      for (var i = 0; i < kids.length; i += 1) {
+        var c = kids[i];
+        if (!c || !c.getAttribute || c.getAttribute('data-focusable') !== 'true') continue;
+        if (c.disabled || c.getAttribute('disabled') !== null) continue;
+        if (c === el) { idx = count; break; }
+        count += 1;
+      }
+      if (idx === -1) {
+        idx = getUsableFocusables(rail).indexOf(el);
+      }
+    }
     if (idx !== -1) {
       activeRailMemoryMap()[railId] = idx;
       railMemory[railId] = idx;
@@ -149,7 +182,7 @@
 
   function setDomFocus(el, opts) {
     clearPress();
-    clearFocusClass();
+    clearFocusClass(Boolean(opts && opts.fullClear));
     currentFocusEl = el;
     if (!el) return null;
 
@@ -241,12 +274,13 @@
     }
     if (!rows.length) {
       clearPress();
-      clearFocusClass();
+      clearFocusClass(true);
       currentFocusEl = null;
       rowIndex = 0;
       colIndex = 0;
       return null;
     }
+    clearFocusClass(true);
     var r = typeof initRow === 'number' ? initRow : 0;
     var c = typeof initCol === 'number' ? initCol : 0;
     return applyMatrixFocus(r, c, opts);
@@ -259,19 +293,35 @@
 
   // ---------------- Spatial Mode (Geometric Directional Search) ----------------
   function applySpatialFocus(el, opts) {
-    if (!el || !isElementUsable(el)) return null;
+    if (!el) return null;
+    if (!(opts && opts.skipUsableCheck) && !isElementUsable(el)) return null;
     var silent = Boolean(opts && opts.silent);
     var keepAnchor = Boolean(opts && opts.keepAnchor);
-    setDomFocus(el, opts);
-    recordRailFocus(el);
 
-    if (!keepAnchor) {
-      var rect = getLogicalRect(el);
+    // Read layout geometry and rail index BEFORE mutating DOM classes
+    var rect = !keepAnchor ? ((opts && opts.rect) || getLogicalRect(el)) : null;
+    var rail = getRailContainer(el);
+    var railIdx = -1;
+    if (rail) {
+      var kids = rail.children;
+      var count = 0;
+      for (var i = 0; i < kids.length; i += 1) {
+        var c = kids[i];
+        if (!c || !c.getAttribute || c.getAttribute('data-focusable') !== 'true') continue;
+        if (c.disabled || c.getAttribute('disabled') !== null) continue;
+        if (c === el) { railIdx = count; break; }
+        count += 1;
+      }
+    }
+
+    setDomFocus(el, opts);
+    recordRailFocus(el, rail, railIdx);
+
+    if (!keepAnchor && rect) {
       anchorCenter = { x: rect.cx, y: rect.cy };
     }
 
     if (!silent && onFocusChange) {
-      var rail = getRailContainer(el);
       var railId = rail ? rail.getAttribute('data-rail-id') : null;
       try {
         onFocusChange(el, { railEl: rail, railId: railId, scopeEl: activeScopeEl });
@@ -296,7 +346,7 @@
 
     if (!activeScopeEl) {
       clearPress();
-      clearFocusClass();
+      clearFocusClass(true);
       currentFocusEl = null;
       return null;
     }
@@ -308,14 +358,14 @@
     }
     if (!target) {
       clearPress();
-      clearFocusClass();
+      clearFocusClass(true);
       currentFocusEl = null;
       return null;
     }
-    return applySpatialFocus(target, { allowInputFocus: scopeOpts.allowInputFocus, silent: scopeOpts.silentInit });
+    return applySpatialFocus(target, { allowInputFocus: scopeOpts.allowInputFocus, silent: scopeOpts.silentInit, skipUsableCheck: true, fullClear: true });
   }
 
-  function findSpatialCandidate(cur, dir) {
+  function findSpatialCandidate(cur, dir, baseRect) {
     if (!activeScopeEl || !cur) return null;
 
     if (scopeOpts.verticalOnly && (dir === 'left' || dir === 'right')) return null;
@@ -324,7 +374,7 @@
     // Sequential rail navigation for Left/Right inside horizontal rails
     var curRail = getRailContainer(cur);
     if (curRail && (dir === 'left' || dir === 'right')) {
-      var railItems = getUsableFocusables(curRail);
+      var railItems = getRailFocusableItems(curRail);
       var curIdx = railItems.indexOf(cur);
       if (curIdx !== -1) {
         if (dir === 'left') return curIdx > 0 ? railItems[curIdx - 1] : null;
@@ -332,7 +382,7 @@
       }
     }
 
-    var base = getLogicalRect(cur);
+    var base = baseRect || getLogicalRect(cur);
     var axis = (dir === 'left' || dir === 'right') ? 'h' : 'v';
     if (!anchorCenter || lastMoveAxis !== axis) {
       anchorCenter = { x: base.cx, y: base.cy };
@@ -411,10 +461,12 @@
     if (!activeScopeEl) return null;
     if (!currentFocusEl || !activeScopeEl.contains(currentFocusEl) || !isElementUsable(currentFocusEl)) {
       var all = getUsableFocusables(activeScopeEl);
-      return all.length ? applySpatialFocus(all[0]) : null;
+      return all.length ? applySpatialFocus(all[0], { skipUsableCheck: true }) : null;
     }
 
-    var candidate = findSpatialCandidate(currentFocusEl, dir);
+    var axis = (dir === 'left' || dir === 'right') ? 'h' : 'v';
+    var base = getLogicalRect(currentFocusEl);
+    var candidate = findSpatialCandidate(currentFocusEl, dir, base);
     if (scopeOpts.beforeMove) {
       var override = scopeOpts.beforeMove(dir, currentFocusEl, candidate);
       if (override === false) return currentFocusEl;
@@ -428,8 +480,6 @@
       return currentFocusEl;
     }
 
-    var axis = (dir === 'left' || dir === 'right') ? 'h' : 'v';
-    var base = getLogicalRect(currentFocusEl);
     var prevAxis = lastMoveAxis;
     lastMoveAxis = axis;
     if (prevAxis !== axis) {
@@ -442,7 +492,7 @@
       anchorCenter = { x: nextRect.cx, y: anchorCenter ? anchorCenter.y : base.cy };
     }
 
-    return applySpatialFocus(candidate, { keepAnchor: true });
+    return applySpatialFocus(candidate, { keepAnchor: true, skipUsableCheck: true, rect: nextRect });
   }
 
   function movePage(stepDir) {

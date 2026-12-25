@@ -90,6 +90,7 @@
 
   // State
   var shakaPlayer = null;
+  var shakaLoadPromise = null;
   var schemeRegistered = false;
   var isOpen = false;
   var osdVisible = true;
@@ -208,8 +209,32 @@
     return new shaka.util.AbortableOperation(promise, function () { return Promise.resolve(); });
   }
 
+  function loadShakaScript() {
+    if (global.shaka) return Promise.resolve(global.shaka);
+    if (shakaLoadPromise) return shakaLoadPromise;
+    shakaLoadPromise = new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = 'vendor/shaka-player.compiled.js';
+      script.async = true;
+      script.onload = function () {
+        if (global.shaka) resolve(global.shaka);
+        else {
+          shakaLoadPromise = null;
+          reject(new Error('Shaka Player failed to initialize'));
+        }
+      };
+      script.onerror = function () {
+        shakaLoadPromise = null;
+        reject(new Error('Failed to load vendor/shaka-player.compiled.js'));
+      };
+      document.head.appendChild(script);
+    });
+    return shakaLoadPromise;
+  }
+
   async function ensureShaka() {
     if (shakaPlayer) return shakaPlayer;
+    await loadShakaScript();
     shaka.polyfill.installAll();
     shakaPlayer = new shaka.Player();
     global.__crunchyPlayer = shakaPlayer;
@@ -1060,6 +1085,7 @@
     isOsdVisible: function () { return osdVisible; },
     setOnClose: function (fn) { onCloseCallback = fn; },
     setOnToast: function (fn) { onToast = fn; },
+    preload: function () { return loadShakaScript().catch(function () {}); },
     formatLocale: formatLocale,
   };
 })(window);

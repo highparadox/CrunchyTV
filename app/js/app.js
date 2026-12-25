@@ -134,6 +134,9 @@
   var activeCustomList = null;
   var homeRailRefs = []; // [{ id, section, track, cards }]
   var homeScrollOffset = 0;
+  var activeHomeRailIdx = -2;
+  var heroLoadSeq = 0;
+  var shakaPreloadScheduled = false;
   var shellInitialized = false;
 
   // ---------------- Utilities ----------------
@@ -202,37 +205,52 @@
   }
 
   // ---------------- Hero Stage Scroll, Fade & Horizontal Anchor ----------------
-  function updateHomeRailOpacities(scrollY) {
-    var shelfBase = shelfStage ? shelfStage.offsetTop : 888;
+  function updateHomeRailOpacities(scrollY, shelfBase, offsets) {
+    var base = typeof shelfBase === 'number' ? shelfBase : (shelfStage ? shelfStage.offsetTop : 888);
+    var tops = offsets;
+    if (!tops) {
+      tops = [];
+      for (var r = 0; r < homeRailRefs.length; r += 1) {
+        tops.push(homeRailRefs[r].section.offsetTop);
+      }
+    }
     for (var i = 0; i < homeRailRefs.length; i += 1) {
-      var ref = homeRailRefs[i];
-      var y = (shelfBase + ref.section.offsetTop) - scrollY;
+      var y = (base + tops[i]) - scrollY;
       var alpha = Math.max(0, Math.min(1, (y - 70) / 100));
-      ref.section.style.opacity = alpha.toFixed(3);
+      homeRailRefs[i].section.style.opacity = alpha.toFixed(3);
     }
   }
 
   function scrollHomeCanvas(railIdx) {
+    if (railIdx === activeHomeRailIdx) return;
+    activeHomeRailIdx = railIdx;
+
+    // Batch all layout reads BEFORE any style writes
+    var shelfBase = shelfStage ? shelfStage.offsetTop : 888;
+    var tops = [];
+    for (var i = 0; i < homeRailRefs.length; i += 1) {
+      tops.push(homeRailRefs[i].section.offsetTop);
+    }
+
     if (railIdx < 0 || !homeRailRefs[railIdx]) {
       homeScrollOffset = 0;
       homeCanvas.style.transform = 'translate3d(0, 0px, 0)';
       homeFoldDim.style.opacity = '0';
-      updateHomeRailOpacities(0);
+      updateHomeRailOpacities(0, shelfBase, tops);
       shell.reportScroll(0);
       return;
     }
-    var shelfBase = shelfStage ? shelfStage.offsetTop : 888;
-    var railTop = shelfBase + homeRailRefs[railIdx].section.offsetTop;
+    var railTop = shelfBase + tops[railIdx];
     var scrollY = Math.max(0, railTop - 160);
     homeScrollOffset = scrollY;
     homeCanvas.style.transform = 'translate3d(0, -' + Math.round(scrollY) + 'px, 0)';
     homeFoldDim.style.opacity = '0.72';
-    updateHomeRailOpacities(scrollY);
+    updateHomeRailOpacities(scrollY, shelfBase, tops);
     shell.reportScroll(scrollY);
   }
 
-  function translateHorizontalTrack(trackEl, cardEl) {
-    if (!trackEl || !cardEl) return;
+  function computeHorizontalTrackX(trackEl, cardEl) {
+    if (!trackEl || !cardEl) return null;
     var wrap = trackEl.parentElement;
     var wrapWidth = wrap ? wrap.clientWidth : 1920;
     var padSide = 80;
@@ -247,9 +265,18 @@
     } else if (cardRight > curX + visibleWidth) {
       nextX = cardRight - visibleWidth;
     }
-    nextX = Math.max(0, Math.min(maxScroll, nextX));
+    return Math.max(0, Math.min(maxScroll, nextX));
+  }
+
+  function applyHorizontalTrackX(trackEl, nextX) {
+    if (!trackEl || nextX === null || nextX === undefined) return;
     trackEl.dataset.scrollX = String(nextX);
     trackEl.style.transform = 'translate3d(-' + Math.round(nextX) + 'px, 0, 0)';
+  }
+
+  function translateHorizontalTrack(trackEl, cardEl) {
+    var nextX = computeHorizontalTrackX(trackEl, cardEl);
+    applyHorizontalTrackX(trackEl, nextX);
   }
 
   function updateSeriesFold() {
@@ -280,8 +307,10 @@
           }
         }
         if (railIdx >= 0) {
+          var track = homeRailRefs[railIdx].track;
+          var nextX = computeHorizontalTrackX(track, el);
           scrollHomeCanvas(railIdx);
-          translateHorizontalTrack(homeRailRefs[railIdx].track, el);
+          applyHorizontalTrackX(track, nextX);
         } else {
           scrollHomeCanvas(-1);
         }
@@ -295,6 +324,7 @@
   }
 
   function resetHomeToTop(entry) {
+    activeHomeRailIdx = -2;
     scrollHomeCanvas(-1);
     if (homeRailRefs[0]) {
       homeRailRefs[0].track.dataset.scrollX = '0';
@@ -477,12 +507,21 @@
       var nextImg = heroLayerToggle ? heroBgA : heroBgB;
       var prevImg = heroLayerToggle ? heroBgB : heroBgA;
       if (prevImg.src !== bgUrl) {
-        nextImg.onload = function () {
+        var seq = ++heroLoadSeq;
+        var swap = function () {
+          if (seq !== heroLoadSeq) return;
           nextImg.classList.add('visible');
           prevImg.classList.remove('visible');
           heroLayerToggle = !heroLayerToggle;
         };
+        nextImg.onload = null;
+        nextImg.onerror = null;
         nextImg.src = bgUrl;
+        if (typeof nextImg.decode === 'function') {
+          nextImg.decode().then(swap, swap);
+        } else {
+          nextImg.onload = swap;
+        }
       }
     }
   }
@@ -783,7 +822,7 @@
   }
 
   // ---------------- Home Loader ----------------
-  async function loadHome(preserveFocus) {
+  async function loadHome(preserveFocus, forceRefresh) {
     var isCold = homeRailRefs.length === 0;
     if (isCold) {
       heroContent.classList.add('is-loading-hero');
@@ -795,7 +834,7 @@
       homeRails.appendChild(buildRailSkeletonSection('', false, 6));
     }
 
-    var res = await bridge.call('getHomeData', { locale: 'pt-BR' });
+    var res = await bridge.call('getHomeData', { locale: 'pt-BR', forceRefresh: Boolean(forceRefresh) });
     if (!res || !res.returnValue) {
       if (isCold) {
         heroContent.classList.remove('is-loading-hero');
@@ -821,6 +860,7 @@
     cachedHomeWatchlist = Array.isArray(res.watchlist) ? res.watchlist : [];
     clearChildren(homeRails);
     homeRailRefs = [];
+    activeHomeRailIdx = -2;
 
     var r1 = renderRail('Continuar assistindo', res.continueWatching, 'episode', true, 'home-continue');
     var r2 = renderRail('Minha lista', res.watchlist, 'series', true, 'home-watchlist');
@@ -849,6 +889,12 @@
         scrollHomeCanvas(-1);
         bindHomeScope(homeEntry, heroPlayBtn);
       }
+    }
+    if (!shakaPreloadScheduled) {
+      shakaPreloadScheduled = true;
+      setTimeout(function () {
+        if (player.preload) player.preload();
+      }, 3000);
     }
     return res;
   }
@@ -1366,6 +1412,9 @@
             bindSeriesScope(entry, preferredEl);
           }
         },
+        onPop: function () {
+          seriesBg.removeAttribute('src');
+        },
       });
     }
     await hydrateSeries(seriesId, autoPlayFirst, seedArg);
@@ -1385,7 +1434,7 @@
       updateWatchlistBtn();
       toast(activeSeriesInWatchlist ? 'Adicionado à Minha Lista' : 'Removido da Minha Lista');
       profileHubData = null;
-      loadHome(true);
+      loadHome(true, true);
     } else {
       toast('Erro ao atualizar Minha Lista');
     }
@@ -1611,7 +1660,7 @@
           shell.updateProfileIdentity(p);
           toast('Perfil alterado para ' + activeProfileName);
           profileHubData = null;
-          await loadHome(false);
+          await loadHome(false, true);
           var tabId = shell.getActiveTabId();
           if (tabId === 'profile') loadProfileHub(true);
           else if (tabId === 'watchlist') renderWatchlistTab(true);
@@ -1843,7 +1892,7 @@
         renderHistoryTab(true);
       } else {
         shell.bindEntryFocus(page, page ? page.lastFocusedEl : null);
-        loadHome(true);
+        loadHome(true, true);
       }
     });
   }

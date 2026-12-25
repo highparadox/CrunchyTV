@@ -222,7 +222,7 @@ CrunchyTV/
 │   ├── icon.png                  # Ícone 80×80
 │   ├── largeIcon.png             # Ícone 130×130
 │   ├── brandIcon.png             # Ícone 128×128
-│   ├── splashBackground.png      # Tela de abertura 1920×1080
+│   ├── splashBackground.jpg      # Tela de abertura 1920×1080
 │   ├── vendor/
 │   │   └── shaka-player.compiled.js
 │   └── js/

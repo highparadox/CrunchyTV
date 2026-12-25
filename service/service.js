@@ -12,6 +12,17 @@ const path = require('path');
 const { URL } = require('url');
 const { convertAssToVtt } = require('./assToVtt');
 const { isAllowedUrl, canInjectAuth, logDenied } = require('./hosts');
+const { createTtlCache } = require('./cache');
+
+const apiCache = createTtlCache({ maxEntries: 50 });
+const HOME_CACHE_TTL_MS = 60 * 1000;
+const SERIES_CACHE_TTL_MS = 120 * 1000;
+const SEASON_CACHE_TTL_MS = 90 * 1000;
+
+function cacheScopeKey() {
+  const s = loadSession();
+  return (s && (s.profileId || s.accountId)) || 'anon';
+}
 
 const SERVICE_ID = 'com.crunchytv.app.service';
 const service = new Service(SERVICE_ID);
@@ -817,6 +828,7 @@ service.register('deviceCodePoll', async function (message) {
     }
 
     const updated = await applyTokenResponse(json);
+    apiCache.clear();
     message.respond(Object.assign({ returnValue: true, pending: false, status: 200 }, publicSessionInfo(updated)));
   } catch (err) {
     message.respond({ returnValue: false, errorText: err.message || String(err) });
@@ -840,6 +852,7 @@ service.register('logout', async function (message) {
         });
       } catch (e) { /* ignore */ }
     }
+    apiCache.clear();
     message.respond(Object.assign({ returnValue: true }, publicSessionInfo(clearSession())));
   } catch (err) {
     message.respond({ returnValue: false, errorText: err.message || String(err) });
@@ -1059,6 +1072,7 @@ service.register('switchProfile', async function (message) {
       return;
     }
     watchlistIdCache = new Set();
+    apiCache.clear();
     const updated = await applyTokenResponse(json);
     message.respond(Object.assign({ returnValue: true }, publicSessionInfo(updated)));
   } catch (err) {
@@ -1070,7 +1084,19 @@ service.register('switchProfile', async function (message) {
 
 service.register('getHomeData', async function (message) {
   try {
-    const locale = String((message.payload && message.payload.locale) || PREFERRED_LOCALE);
+    const payload = message.payload || {};
+    const locale = String(payload.locale || PREFERRED_LOCALE);
+    const cacheKey = 'home:' + cacheScopeKey() + ':' + locale;
+    if (!payload.forceRefresh) {
+      const cached = apiCache.get(cacheKey);
+      if (cached) {
+        if (watchlistIdCache.size === 0 && Array.isArray(cached.watchlistIds) && cached.watchlistIds.length > 0) {
+          watchlistIdCache = new Set(cached.watchlistIds);
+        }
+        message.respond(Object.assign({}, cached, { cached: true }));
+        return;
+      }
+    }
     const accountId = await ensureAccountId();
 
     const results = await Promise.allSettled([
@@ -1144,7 +1170,7 @@ service.register('getHomeData', async function (message) {
       recommended = (results[4].value.json.data || []).map(normalizeSeriesCard).filter(Boolean);
     }
 
-    message.respond({
+    const responseData = {
       returnValue: true,
       continueWatching: continueWatching,
       watchlist: watchlist,
@@ -1152,7 +1178,9 @@ service.register('getHomeData', async function (message) {
       recommended: recommended,
       popular: popular,
       newlyAdded: newlyAdded,
-    });
+    };
+    apiCache.set(cacheKey, responseData, HOME_CACHE_TTL_MS);
+    message.respond(responseData);
   } catch (err) {
     message.respond({ returnValue: false, errorText: err.message || String(err) });
   }
@@ -1197,10 +1225,22 @@ service.register('searchCatalog', async function (message) {
 
 service.register('getSeriesDetails', async function (message) {
   try {
-    const seriesId = String((message.payload && message.payload.seriesId) || '');
+    const payload = message.payload || {};
+    const seriesId = String(payload.seriesId || '');
     if (!seriesId) {
       message.respond({ returnValue: false, errorText: 'Missing seriesId.' });
       return;
+    }
+    const cacheKey = 'series:' + cacheScopeKey() + ':' + seriesId + ':' + PREFERRED_LOCALE;
+    if (!payload.forceRefresh) {
+      const cached = apiCache.get(cacheKey);
+      if (cached) {
+        message.respond(Object.assign({}, cached, {
+          inWatchlist: watchlistIdCache.has(seriesId),
+          cached: true,
+        }));
+        return;
+      }
     }
     const accountId = await ensureAccountId();
 
@@ -1252,13 +1292,17 @@ service.register('getSeriesDetails', async function (message) {
         .filter(function (c) { return c && c.id !== seriesId; });
     }
 
-    message.respond({
+    const responseData = {
       returnValue: Boolean(series),
       series: series,
       seasons: seasons,
       inWatchlist: watchlistIdCache.has(seriesId),
       related: related,
-    });
+    };
+    if (series) {
+      apiCache.set(cacheKey, responseData, SERIES_CACHE_TTL_MS);
+    }
+    message.respond(responseData);
   } catch (err) {
     message.respond({ returnValue: false, errorText: err.message || String(err) });
   }
@@ -1266,10 +1310,19 @@ service.register('getSeriesDetails', async function (message) {
 
 service.register('getSeasonEpisodes', async function (message) {
   try {
-    const seasonId = String((message.payload && message.payload.seasonId) || '');
+    const payload = message.payload || {};
+    const seasonId = String(payload.seasonId || '');
     if (!seasonId) {
       message.respond({ returnValue: false, errorText: 'Missing seasonId.' });
       return;
+    }
+    const cacheKey = 'season:' + cacheScopeKey() + ':' + seasonId + ':' + PREFERRED_LOCALE;
+    if (!payload.forceRefresh) {
+      const cached = apiCache.get(cacheKey);
+      if (cached) {
+        message.respond(Object.assign({}, cached, { cached: true }));
+        return;
+      }
     }
     const accountId = await ensureAccountId();
     const out = await apiRequest(
@@ -1315,7 +1368,9 @@ service.register('getSeasonEpisodes', async function (message) {
       } catch (e) { /* non-fatal */ }
     }
 
-    message.respond({ returnValue: true, seasonId: seasonId, episodes: episodes });
+    const responseData = { returnValue: true, seasonId: seasonId, episodes: episodes };
+    apiCache.set(cacheKey, responseData, SEASON_CACHE_TTL_MS);
+    message.respond(responseData);
   } catch (err) {
     message.respond({ returnValue: false, errorText: err.message || String(err) });
   }
@@ -1345,6 +1400,8 @@ service.register('toggleWatchlist', async function (message) {
     if (ok) {
       if (add) watchlistIdCache.add(seriesId);
       else watchlistIdCache.delete(seriesId);
+      apiCache.invalidatePrefix('home:');
+      apiCache.invalidatePrefix('series:');
     }
     message.respond({ returnValue: ok, status: out.res.status, inWatchlist: ok ? add : watchlistIdCache.has(seriesId) });
   } catch (err) {
@@ -1456,6 +1513,10 @@ service.register('startPlayback', async function (message) {
 service.register('savePlayhead', async function (message) {
   const payload = message.payload || {};
   const result = await saveRemotePlayhead(payload.contentId, payload.playhead);
+  if (result.saved) {
+    apiCache.invalidatePrefix('home:');
+    apiCache.invalidatePrefix('season:');
+  }
   message.respond(Object.assign({ returnValue: result.saved }, result));
 });
 
@@ -1515,6 +1576,8 @@ service.register('stopPlayback', async function (message) {
     const playhead = Number(payload.playhead || 0);
     if (epId && playhead > 5) {
       await saveRemotePlayhead(epId, playhead);
+      apiCache.invalidatePrefix('home:');
+      apiCache.invalidatePrefix('season:');
     }
     const result = await releaseActivePlayback(
       String(payload.reason || 'user_stop'),
