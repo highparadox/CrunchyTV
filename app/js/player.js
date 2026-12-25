@@ -58,6 +58,7 @@
   var errorEl = document.getElementById('playerError');
   var errorTitle = document.getElementById('playerErrorTitle');
   var errorMsg = document.getElementById('playerErrorMsg');
+  var btnErrorRetry = document.getElementById('btnPlayerErrorRetry');
   var btnErrorBack = document.getElementById('btnPlayerErrorBack');
 
   var osdEl = document.getElementById('playerOsd');
@@ -100,6 +101,8 @@
   var lastDrawerTriggerBtn = null;
   var feedbackTimer = null;
   var keepAliveTimer = null;
+  var keepAliveFailures = 0;
+  var unloadNotified = false;
   var nextTimer = null;
   var nextCountdownVal = 0;
   var nextDismissed = false;
@@ -120,7 +123,52 @@
   var activeTextTrack = null;
   var activeSkipTarget = null;
   var onCloseCallback = null;
+  var onAuthExpiredCallback = null;
   var onToast = function () {};
+
+  function logPlayer(level, args) {
+    if (global.CrunchyLog && typeof global.CrunchyLog[level] === 'function') {
+      global.CrunchyLog[level].apply(global.CrunchyLog, args);
+    }
+  }
+
+  function formatPlayerError(err, stream) {
+    if (stream && !stream.returnValue) {
+      if (stream.errorText) return stream.errorText;
+      if (stream.errorCode === 'STREAM_LIMIT') {
+        return 'Limite de telas simultâneas atingido. Feche outro dispositivo ou aguarde alguns segundos.';
+      }
+      if (stream.errorCode === 'AUTH_EXPIRED') {
+        return 'Sessão expirada. Faça login novamente.';
+      }
+      if (stream.errorCode === 'CLOUDFLARE') {
+        return 'Acesso temporariamente bloqueado pela Crunchyroll. Tente novamente em instantes.';
+      }
+      if (stream.errorCode === 'TIMEOUT') {
+        return 'O servidor demorou para responder. Verifique sua conexão e tente novamente.';
+      }
+      if (stream.errorCode === 'NETWORK_ERROR') {
+        return 'Sem conexão com a internet. Verifique a rede da TV e tente novamente.';
+      }
+      if (stream.errorCode === 'UPSTREAM_ERROR') {
+        return 'Serviço da Crunchyroll temporariamente indisponível. Tente novamente em instantes.';
+      }
+      return 'Sem resposta do servidor de reprodução.';
+    }
+    var msg = '';
+    var cat = err && err.category;
+    var code = err && err.code;
+    if (cat === 1) {
+      msg = 'Falha de conexão com a internet. Verifique a rede da TV e tente novamente.';
+    } else if (cat === 6) {
+      msg = 'Falha na licença de reprodução (Widevine). Tente abrir o episódio novamente.';
+    } else if (cat === 3 || cat === 4) {
+      msg = 'Não foi possível decodificar o vídeo deste episódio.';
+    } else {
+      msg = (err && err.message) || 'Falha no carregamento do vídeo.';
+    }
+    return code ? (msg + ' (código ' + code + ')') : msg;
+  }
 
   // ---------------- Binary & Format Helpers ----------------
   function arrayBufferToBase64(buffer) {
@@ -267,7 +315,8 @@
 
     shakaPlayer.addEventListener('error', function (evt) {
       var err = evt.detail || evt;
-      showError('Não foi possível reproduzir este episódio', (err.message || 'Falha de rede ou licença.') + ' (código ' + (err.code || '?') + ')');
+      logPlayer('error', ['[player:shaka]', err && err.code, err && err.message]);
+      showError('Não foi possível reproduzir este episódio', formatPlayerError(err, null));
     });
 
     shakaPlayer.addEventListener('adaptation', updateDrawerInfo);
@@ -279,7 +328,10 @@
   function syncPlayerMatrix(preferredEl) {
     if (!isOpen) return;
     if (errorEl.classList.contains('visible')) {
-      global.CrunchyNav.setMatrix([{ id: 'p-err', elements: [btnErrorBack], rememberCol: false }], 0, 0);
+      var errButtons = [];
+      if (btnErrorRetry && activeMeta) errButtons.push(btnErrorRetry);
+      if (btnErrorBack) errButtons.push(btnErrorBack);
+      global.CrunchyNav.setMatrix([{ id: 'p-err', elements: errButtons, rememberCol: false }], 0, 0);
       return;
     }
     if (drawerOpen) {
@@ -743,13 +795,26 @@
 
   function startKeepAlive() {
     clearKeepAlive();
+    keepAliveFailures = 0;
     keepAliveTimer = setInterval(function () {
       if (!activeEpisodeId || !activePlayToken) return;
       global.CrunchyBridge.call('keepAlivePlayback', {
         episodeId: activeEpisodeId,
         playToken: activePlayToken,
         playhead: Math.floor(videoEl.currentTime || 0),
-      }).catch(function () {});
+      }).then(function (res) {
+        if (res && res.returnValue) {
+          keepAliveFailures = 0;
+          return;
+        }
+        keepAliveFailures += 1;
+        logPlayer('warn', ['[player:keepAlive]', res && res.status, res && res.errorText]);
+        if (res && (res.status === 420 || res.status === 429 || res.errorCode === 'STREAM_LIMIT')) {
+          onToast('Limite de telas simultâneas ou requisições atingido.');
+        } else if (keepAliveFailures === 2) {
+          onToast('Instabilidade na conexão com o servidor de reprodução.');
+        }
+      });
     }, KEEP_ALIVE_MS);
   }
 
@@ -803,6 +868,8 @@
     drawerEl.classList.remove('visible');
     playerView.classList.remove('drawer-open');
     activeMeta = epMeta;
+    unloadNotified = false;
+    keepAliveFailures = 0;
     isOpen = true;
     playerView.classList.add('active');
     setSpinner(true);
@@ -826,7 +893,11 @@
     });
 
     if (!stream || !stream.returnValue || !stream.mpdUrl || !stream.playToken) {
-      showError('Não foi possível abrir o vídeo', (stream && stream.errorText) || 'Sem resposta do servidor de reprodução.');
+      logPlayer('error', ['[player:startPlayback]', stream && stream.errorCode, stream && stream.errorText]);
+      showError('Não foi possível abrir o vídeo', formatPlayerError(null, stream));
+      if (stream && stream.authExpired && onAuthExpiredCallback) {
+        onAuthExpiredCallback(stream);
+      }
       return;
     }
 
@@ -840,36 +911,36 @@
     osdNextBtn.style.display = activeUpNext ? 'inline-flex' : 'none';
     syncPlayerMatrix(osdScrubber);
 
-    var player = await ensureShaka();
-    player.configure({
-      drm: {
-        servers: { 'com.widevine.alpha': stream.licenseUrl },
-        advanced: {
-          'com.widevine.alpha': {
-            videoRobustness: 'SW_SECURE_CRYPTO',
-            audioRobustness: 'SW_SECURE_CRYPTO',
-            sessionType: 'temporary',
-          },
-        },
-      },
-      abr: {
-        enabled: true,
-        defaultBandwidthEstimate: 15000000,
-        switchInterval: 6,
-        restrictToElementSize: false,
-      },
-      streaming: {
-        bufferingGoal: 25,
-        rebufferingGoal: 3,
-        retryParameters: { maxAttempts: 4, baseDelay: 500 },
-      },
-    });
-
     var startAt = seekOverride !== undefined
       ? seekOverride
       : (epMeta.playhead > 5 && !epMeta.fullyWatched ? epMeta.playhead : 0);
 
     try {
+      var player = await ensureShaka();
+      player.configure({
+        drm: {
+          servers: { 'com.widevine.alpha': stream.licenseUrl },
+          advanced: {
+            'com.widevine.alpha': {
+              videoRobustness: 'SW_SECURE_CRYPTO',
+              audioRobustness: 'SW_SECURE_CRYPTO',
+              sessionType: 'temporary',
+            },
+          },
+        },
+        abr: {
+          enabled: true,
+          defaultBandwidthEstimate: 15000000,
+          switchInterval: 6,
+          restrictToElementSize: false,
+        },
+        streaming: {
+          bufferingGoal: 25,
+          rebufferingGoal: 3,
+          retryParameters: { maxAttempts: 4, baseDelay: 500 },
+        },
+      });
+
       await player.load(stream.mpdUrl, startAt > 5 ? startAt : undefined);
       if (activeQualityCap !== 'auto') applyQualityCap(activeQualityCap);
 
@@ -885,7 +956,9 @@
       await videoEl.play().catch(function () {});
       showOsd();
     } catch (err) {
-      showError('Não foi possível carregar o vídeo', (err.message || 'Falha no carregamento.') + ' (código ' + (err.code || '?') + ')');
+      logPlayer('error', ['[player:load]', err && err.code, err && err.message]);
+      releaseCurrent('load_error').catch(function () {});
+      showError('Não foi possível carregar o vídeo', formatPlayerError(err, null));
     }
   }
 
@@ -898,6 +971,7 @@
     lastDrawerTriggerBtn = null;
     isScrubbing = false;
     if (scrubPauseTimer) { clearTimeout(scrubPauseTimer); scrubPauseTimer = null; }
+    if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = null; }
     drawerEl.classList.remove('visible');
     playerView.classList.remove('drawer-open');
     hideError();
@@ -973,6 +1047,12 @@
     if (activeUpNext) playEpisode(activeUpNext, 0);
   });
   drawerCloseBtn.addEventListener('click', closeDrawer);
+  if (btnErrorRetry) {
+    btnErrorRetry.addEventListener('click', function () {
+      if (activeMeta) playEpisode(activeMeta);
+      else close();
+    });
+  }
   btnErrorBack.addEventListener('click', close);
   skipBtn.addEventListener('click', function () {
     if (activeSkipTarget !== null) {
@@ -1016,16 +1096,21 @@
 
   playerView.addEventListener('mousemove', showOsd);
 
-  global.addEventListener('beforeunload', function () {
+  function notifyUnloadStop(reason) {
+    if (unloadNotified) return;
     if (activeEpisodeId && activePlayToken) {
+      unloadNotified = true;
       global.CrunchyBridge.call('stopPlayback', {
-        reason: 'beforeunload',
+        reason: reason || 'beforeunload',
         episodeId: activeEpisodeId,
         playToken: activePlayToken,
         playhead: Math.floor(videoEl.currentTime || 0),
       });
     }
-  });
+  }
+
+  global.addEventListener('beforeunload', function () { notifyUnloadStop('beforeunload'); });
+  global.addEventListener('pagehide', function () { notifyUnloadStop('pagehide'); });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden && isOpen) {
       videoEl.pause();
@@ -1084,6 +1169,7 @@
     isDrawerOpen: function () { return drawerOpen; },
     isOsdVisible: function () { return osdVisible; },
     setOnClose: function (fn) { onCloseCallback = fn; },
+    setOnAuthExpired: function (fn) { onAuthExpiredCallback = fn; },
     setOnToast: function (fn) { onToast = fn; },
     preload: function () { return loadShakaScript().catch(function () {}); },
     formatLocale: formatLocale,

@@ -13,6 +13,27 @@ const { URL } = require('url');
 const { convertAssToVtt } = require('./assToVtt');
 const { isAllowedUrl, canInjectAuth, logDenied } = require('./hosts');
 const { createTtlCache } = require('./cache');
+const logger = require('./logger');
+const { createAuthExpiredError, classifyServiceError } = require('./errors');
+
+function respondError(message, err, extra) {
+  const opts = extra || {};
+  const info = classifyServiceError(err, opts);
+  logger.warn(
+    '[service] ' + info.errorCode +
+    (opts.op ? ' op=' + opts.op : '') +
+    ' ' + ((err && err.message) || info.errorText)
+  );
+  const out = Object.assign({
+    returnValue: false,
+    errorCode: info.errorCode,
+    errorText: info.errorText,
+    authExpired: info.authExpired,
+    retryable: info.retryable,
+  }, opts);
+  delete out.op;
+  message.respond(out);
+}
 
 const apiCache = createTtlCache({ maxEntries: 50 });
 const HOME_CACHE_TTL_MS = 60 * 1000;
@@ -509,45 +530,61 @@ async function applyTokenResponse(tokenJson) {
   return loadSession();
 }
 
+let refreshInFlight = null;
+
 async function ensureAccessToken(forceRefresh) {
   const s = loadSession();
   if (!forceRefresh && s.accessToken && s.expiresAt && s.expiresAt - Date.now() > TOKEN_REFRESH_SKEW_MS) {
     return s.accessToken;
   }
   if (!s.refreshToken) {
-    throw new Error('Sessão expirada ou não autenticado. Faça login via Código TV.');
+    throw createAuthExpiredError('Sessão expirada ou não autenticado. Faça login via Código TV.');
+  }
+  if (refreshInFlight) {
+    return refreshInFlight;
   }
 
-  const form = new URLSearchParams({
-    grant_type: 'refresh_token',
-    refresh_token: s.refreshToken,
-    scope: 'offline_access',
-    device_id: s.deviceId || crypto.randomUUID(),
-    device_name: DEVICE_NAME,
-    device_type: DEVICE_TYPE,
-  });
+  refreshInFlight = (async function () {
+    const form = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: s.refreshToken,
+      scope: 'offline_access',
+      device_id: s.deviceId || crypto.randomUUID(),
+      device_name: DEVICE_NAME,
+      device_type: DEVICE_TYPE,
+    });
 
-  const res = await fetchUrlWithRedirects('https://' + API_HOST + '/auth/v1/token', {
-    method: 'POST',
-    headers: baseHeaders({
-      Authorization: DEFAULT_BASIC_AUTH,
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'Etp-Anonymous-ID': crypto.randomUUID(),
-    }),
-    body: form.toString(),
-  });
+    const res = await fetchUrlWithRedirects('https://' + API_HOST + '/auth/v1/token', {
+      method: 'POST',
+      headers: baseHeaders({
+        Authorization: DEFAULT_BASIC_AUTH,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Etp-Anonymous-ID': crypto.randomUUID(),
+      }),
+      body: form.toString(),
+    });
 
-  const json = tryParseJson(res.bodyText);
-  if (res.status !== 200 || !json || !json.access_token) {
-    throw new Error(
-      'Falha ao renovar token (HTTP ' +
+    const json = tryParseJson(res.bodyText);
+    if (res.status !== 200 || !json || !json.access_token) {
+      const detail =
+        'Falha ao renovar token (HTTP ' +
         res.status +
         '): ' +
-        ((json && (json.error_description || json.error || json.code)) || res.bodyText.slice(0, 160))
-    );
-  }
-  const updated = await applyTokenResponse(json);
-  return updated.accessToken;
+        ((json && (json.error_description || json.error || json.code)) || res.bodyText.slice(0, 160));
+      if (res.status === 400 || res.status === 401) {
+        throw createAuthExpiredError(detail);
+      }
+      const err = new Error(detail);
+      err.status = res.status;
+      throw err;
+    }
+    const updated = await applyTokenResponse(json);
+    return updated.accessToken;
+  })().finally(function () {
+    refreshInFlight = null;
+  });
+
+  return refreshInFlight;
 }
 
 async function ensureAccountId() {
@@ -714,6 +751,23 @@ process.on('SIGINT', handleExitSignal);
 
 // ---------------- Luna Service Endpoints ----------------
 
+service.register('setLogLevel', function (message) {
+  const payload = message.payload || {};
+  if (!payload.level) {
+    message.respond({ returnValue: true, level: logger.getLevel() });
+    return;
+  }
+  if (!logger.setLevel(payload.level)) {
+    message.respond({
+      returnValue: false,
+      errorCode: 'INVALID_ARGUMENT',
+      errorText: 'Nível de log inválido.',
+    });
+    return;
+  }
+  message.respond({ returnValue: true, level: logger.getLevel() });
+});
+
 service.register('probeRuntime', function (message) {
   try {
     message.respond({
@@ -728,7 +782,7 @@ service.register('probeRuntime', function (message) {
       pid: process.pid,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'probeRuntime' });
   }
 });
 
@@ -745,7 +799,7 @@ service.register('getSession', async function (message) {
     }
     message.respond(Object.assign({ returnValue: true }, publicSessionInfo(loadSession())));
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getSession' });
   }
 });
 
@@ -780,7 +834,7 @@ service.register('deviceCodeInit', async function (message) {
       interval: json.interval || 5000,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'deviceCodeInit' });
   }
 });
 
@@ -831,7 +885,7 @@ service.register('deviceCodePoll', async function (message) {
     apiCache.clear();
     message.respond(Object.assign({ returnValue: true, pending: false, status: 200 }, publicSessionInfo(updated)));
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'deviceCodePoll' });
   }
 });
 
@@ -855,7 +909,7 @@ service.register('logout', async function (message) {
     apiCache.clear();
     message.respond(Object.assign({ returnValue: true }, publicSessionInfo(clearSession())));
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'logout' });
   }
 });
 
@@ -881,7 +935,7 @@ service.register('listProfiles', async function (message) {
       : [];
     message.respond({ returnValue: true, profiles: profiles, activeProfileId: loadSession().profileId });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'listProfiles' });
   }
 });
 
@@ -1001,7 +1055,7 @@ service.register('getProfileHubData', async function (message) {
       customLists: customLists,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getProfileHubData' });
   }
 });
 
@@ -1033,7 +1087,7 @@ service.register('getCustomListItems', async function (message) {
       items: items,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getCustomListItems' });
   }
 });
 
@@ -1076,7 +1130,7 @@ service.register('switchProfile', async function (message) {
     const updated = await applyTokenResponse(json);
     message.respond(Object.assign({ returnValue: true }, publicSessionInfo(updated)));
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'switchProfile' });
   }
 });
 
@@ -1182,7 +1236,7 @@ service.register('getHomeData', async function (message) {
     apiCache.set(cacheKey, responseData, HOME_CACHE_TTL_MS);
     message.respond(responseData);
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getHomeData' });
   }
 });
 
@@ -1219,7 +1273,7 @@ service.register('searchCatalog', async function (message) {
 
     message.respond({ returnValue: true, query: query, results: results });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'searchCatalog' });
   }
 });
 
@@ -1304,7 +1358,7 @@ service.register('getSeriesDetails', async function (message) {
     }
     message.respond(responseData);
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getSeriesDetails' });
   }
 });
 
@@ -1372,7 +1426,7 @@ service.register('getSeasonEpisodes', async function (message) {
     apiCache.set(cacheKey, responseData, SEASON_CACHE_TTL_MS);
     message.respond(responseData);
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getSeasonEpisodes' });
   }
 });
 
@@ -1405,7 +1459,7 @@ service.register('toggleWatchlist', async function (message) {
     }
     message.respond({ returnValue: ok, status: out.res.status, inWatchlist: ok ? add : watchlistIdCache.has(seriesId) });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'toggleWatchlist' });
   }
 });
 
@@ -1437,13 +1491,24 @@ service.register('startPlayback', async function (message) {
         data && data.error !== undefined && data.reason
           ? String(data.error) + ': ' + String(data.reason)
           : (data && (data.error || data.message || data.code)) || res.bodyText.slice(0, 300) || 'Playback failed';
+      const cfBlocked = isCloudflareBlocked(res.status, res.headers, res.bodyText);
+      const errInfo = classifyServiceError(new Error(errDetail), {
+        status: res.status,
+        cloudflareBlocked: cfBlocked,
+        bodyText: errDetail,
+        isAuthEndpoint: res.status === 401,
+      });
+      logger.warn('[service] ' + errInfo.errorCode + ' op=startPlayback status=' + res.status + ' ' + errDetail);
       message.respond({
         returnValue: false,
         status: res.status,
         elapsedMs: res.elapsedMs,
-        cloudflareBlocked: isCloudflareBlocked(res.status, res.headers, res.bodyText),
+        cloudflareBlocked: cfBlocked,
         prevRelease: prevRelease,
-        errorText: errDetail,
+        errorCode: errInfo.errorCode,
+        errorText: errInfo.errorText,
+        authExpired: errInfo.authExpired,
+        retryable: errInfo.retryable,
       });
       return;
     }
@@ -1506,7 +1571,7 @@ service.register('startPlayback', async function (message) {
       upNext: upNext,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'startPlayback' });
   }
 });
 
@@ -1532,21 +1597,28 @@ service.register('keepAlivePlayback', async function (message) {
       return;
     }
 
-    const token = await ensureAccessToken(false);
-    const form = buildMultipartForm({ position: String(playhead) });
-    const url =
-      PLAY_SERVICE_BASE + '/v1/token/' + encodeURIComponent(episodeId) + '/' +
-      encodeURIComponent(playToken) + '/keepAlive?playhead=' + playhead;
+    const sendKeepAlive = async function (bearerToken) {
+      const form = buildMultipartForm({ position: String(playhead) });
+      const url =
+        PLAY_SERVICE_BASE + '/v1/token/' + encodeURIComponent(episodeId) + '/' +
+        encodeURIComponent(playToken) + '/keepAlive?playhead=' + playhead;
+      return fetchUrlWithRedirects(url, {
+        method: 'PATCH',
+        headers: baseHeaders({
+          Authorization: 'Bearer ' + bearerToken,
+          'Content-Type': form.contentType,
+        }),
+        body: form.body,
+        timeoutMs: 10000,
+      });
+    };
 
-    const res = await fetchUrlWithRedirects(url, {
-      method: 'PATCH',
-      headers: baseHeaders({
-        Authorization: 'Bearer ' + token,
-        'Content-Type': form.contentType,
-      }),
-      body: form.body,
-      timeoutMs: 10000,
-    });
+    let token = await ensureAccessToken(false);
+    let res = await sendKeepAlive(token);
+    if (res.status === 401 && loadSession().refreshToken) {
+      token = await ensureAccessToken(true);
+      res = await sendKeepAlive(token);
+    }
 
     if (activePlayback && activePlayback.playToken === playToken) {
       activePlayback.lastKeepAliveAt = new Date().toISOString();
@@ -1565,7 +1637,7 @@ service.register('keepAlivePlayback', async function (message) {
       playhead: playhead,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'keepAlivePlayback' });
   }
 });
 
@@ -1586,7 +1658,7 @@ service.register('stopPlayback', async function (message) {
     );
     message.respond(Object.assign({ returnValue: true }, result));
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'stopPlayback' });
   }
 });
 
@@ -1623,7 +1695,7 @@ service.register('getSubtitleVtt', async function (message) {
       elapsedMs: res.totalElapsedMs || res.elapsedMs,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getSubtitleVtt' });
   }
 });
 
@@ -1654,13 +1726,24 @@ service.register('proxyFetch', async function (message) {
     }
 
     const body = payload.bodyBase64 ? Buffer.from(payload.bodyBase64, 'base64') : null;
-    const res = await fetchUrlWithRedirects(url, {
+    let res = await fetchUrlWithRedirects(url, {
       method: method,
       headers: reqHeaders,
       body: body,
       timeoutMs: payload.timeoutMs || REQUEST_TIMEOUT_MS,
       restrictHosts: true,
     });
+    if (payload.injectAuth && res.status === 401 && loadSession().refreshToken) {
+      const refreshed = await ensureAccessToken(true);
+      reqHeaders.Authorization = 'Bearer ' + refreshed;
+      res = await fetchUrlWithRedirects(url, {
+        method: method,
+        headers: reqHeaders,
+        body: body,
+        timeoutMs: payload.timeoutMs || REQUEST_TIMEOUT_MS,
+        restrictHosts: true,
+      });
+    }
 
     let outBuf = res.bodyBuf;
     let unwrappedWidevine = false;
@@ -1689,6 +1772,6 @@ service.register('proxyFetch', async function (message) {
       byteLength: outBuf.length,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'proxyFetch' });
   }
 });

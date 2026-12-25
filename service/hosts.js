@@ -1,5 +1,7 @@
 'use strict';
 
+const logger = require('./logger');
+
 // ---------------- Host Allowlist (anti open-proxy) ----------------
 // Hosts that proxyFetch / getSubtitleVtt may contact (exact host or subdomain).
 const ALLOWED_HOST_SUFFIXES = ['crunchyroll.com', 'crunchyrollsvc.com', 'crunchyrollcdn.com', 'vrv.co'];
@@ -34,7 +36,7 @@ function canInjectAuth(urlStr) {
 function logDenied(kind, urlStr) {
   let host = '?';
   try { host = new URL(String(urlStr)).hostname; } catch (e) { /* ignore */ }
-  console.error('[security] blocked ' + kind + ' host=' + host);
+  logger.error('[security] blocked ' + kind + ' host=' + host);
 }
 
 module.exports = {

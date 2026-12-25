@@ -2168,6 +2168,7 @@ button, input {
 .player-error.visible { display: flex; }
 .player-error-title { font-size: 28px; font-weight: 700; color: #ffffff; }
 .player-error-msg { font-size: 18px; color: var(--ink-secondary); max-width: 640px; margin-bottom: 10px; }
+.player-error-actions { display: flex; align-items: center; justify-content: center; gap: 16px; }
 
 /* Skip Intro / Credits button (fade 400ms linear) */
 .skip-btn {

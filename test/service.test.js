@@ -79,3 +79,20 @@ test('blocked requests are logged with the host only', () => {
   assert.ok(errors.some((e) => /\[security\] blocked proxyFetch host=example\.com$/.test(e)));
   assert.ok(errors.every((e) => !/\?|token/i.test(e)));
 });
+
+test('setLogLevel changes level and rejects invalid values', async () => {
+  const dbg = await call('setLogLevel', { level: 'debug' });
+  assert.equal(dbg.returnValue, true);
+  assert.equal(dbg.level, 'debug');
+
+  const bad = await call('setLogLevel', { level: 'nope' });
+  assert.equal(bad.returnValue, false);
+  assert.equal(bad.errorCode, 'INVALID_ARGUMENT');
+
+  const cur = await call('setLogLevel', {});
+  assert.equal(cur.level, 'debug');
+
+  const back = await call('setLogLevel', { level: 'warn' });
+  assert.equal(back.returnValue, true);
+  assert.equal(back.level, 'warn');
+});

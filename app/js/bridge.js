@@ -3,18 +3,37 @@
 
   var SERVICE_URI = 'luna://com.crunchytv.app.service/';
 
+  function warn(method, code, detail) {
+    if (global.CrunchyLog && typeof global.CrunchyLog.warn === 'function') {
+      global.CrunchyLog.warn('[bridge:' + method + '] ' + code + (detail ? ' ' + detail : ''));
+    }
+  }
+
   function call(method, payload, timeoutMs) {
-    return new Promise(function (resolve, reject) {
+    return new Promise(function (resolve) {
       if (typeof global.PalmServiceBridge !== 'function') {
-        reject(new Error('PalmServiceBridge indisponível'));
+        warn(method, 'BRIDGE_UNAVAILABLE', 'PalmServiceBridge indisponível');
+        resolve({
+          returnValue: false,
+          errorCode: 'BRIDGE_UNAVAILABLE',
+          errorText: 'Serviço local webOS indisponível.',
+          retryable: false,
+        });
         return;
       }
+
       var bridge = new global.PalmServiceBridge();
       var done = false;
       var timer = setTimeout(function () {
         if (done) return;
         done = true;
-        reject(new Error('Timeout na chamada ' + method));
+        warn(method, 'TIMEOUT', (timeoutMs || 25000) + 'ms');
+        resolve({
+          returnValue: false,
+          errorCode: 'TIMEOUT',
+          errorText: 'Tempo limite excedido ao comunicar com o serviço.',
+          retryable: true,
+        });
       }, timeoutMs || 25000);
 
       bridge.onservicecallback = function (msg) {
@@ -24,7 +43,13 @@
         try {
           resolve(JSON.parse(msg));
         } catch (err) {
-          resolve({ returnValue: false, errorText: 'JSON inválido do serviço' });
+          warn(method, 'INVALID_JSON', err && err.message);
+          resolve({
+            returnValue: false,
+            errorCode: 'INVALID_JSON',
+            errorText: 'Resposta inválida do serviço local.',
+            retryable: true,
+          });
         }
       };
 
@@ -34,7 +59,13 @@
         if (!done) {
           done = true;
           clearTimeout(timer);
-          reject(err);
+          warn(method, 'BRIDGE_ERROR', err && err.message);
+          resolve({
+            returnValue: false,
+            errorCode: 'BRIDGE_ERROR',
+            errorText: 'Falha ao chamar o serviço local.',
+            retryable: true,
+          });
         }
       }
     });

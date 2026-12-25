@@ -137,7 +137,30 @@
   var activeHomeRailIdx = -2;
   var heroLoadSeq = 0;
   var shakaPreloadScheduled = false;
+  var homeLoadFailed = false;
+  var bootRetries = 0;
   var shellInitialized = false;
+
+  function logApp(level, args) {
+    if (global.CrunchyLog && typeof global.CrunchyLog[level] === 'function') {
+      global.CrunchyLog[level].apply(global.CrunchyLog, args);
+    }
+  }
+
+  function friendlyError(res, fallback) {
+    return (res && res.errorText) || fallback;
+  }
+
+  function handleAuthExpired(res) {
+    if (res && res.authExpired) {
+      stopDevicePoll();
+      toast('Sessão expirada. Faça login novamente.');
+      showTopView(loginView);
+      startDeviceLogin();
+      return true;
+    }
+    return false;
+  }
 
   // ---------------- Utilities ----------------
   function toast(msg) {
@@ -543,6 +566,10 @@
   }
 
   heroPlayBtn.addEventListener('click', function () {
+    if (homeLoadFailed) {
+      loadHome(false, true);
+      return;
+    }
     if (!currentHeroItem) return;
     if (currentHeroItem.isEpisode) player.playEpisode(currentHeroItem.item);
     else openSeries(currentHeroItem.item.id, true, currentHeroItem.item);
@@ -836,14 +863,29 @@
 
     var res = await bridge.call('getHomeData', { locale: 'pt-BR', forceRefresh: Boolean(forceRefresh) });
     if (!res || !res.returnValue) {
+      logApp('warn', ['[app:loadHome]', res && res.errorCode, res && res.errorText]);
+      if (handleAuthExpired(res)) return null;
+      var homeErrMsg = friendlyError(res, 'Erro ao carregar catálogo');
+      toast(homeErrMsg);
       if (isCold) {
+        homeLoadFailed = true;
         heroContent.classList.remove('is-loading-hero');
         heroSkeleton.classList.remove('visible');
         clearChildren(homeRails);
+        heroTitle.textContent = 'Não foi possível carregar o catálogo';
+        heroMetaLine.textContent = '';
+        heroDesc.textContent = friendlyError(res, 'Verifique sua conexão e tente novamente.');
+        heroPlayLabel.textContent = 'Tentar novamente';
+        heroBtnProgress.classList.remove('visible');
+        heroPlayBtn.disabled = false;
+        heroInfoBtn.style.display = 'none';
+        if (shell.getActiveTabId() === 'home' && shell.getActivePage() && shell.getActivePage().kind === 'root' && !isOverlayBlocking()) {
+          bindHomeScope(shell.getActivePage(), heroPlayBtn);
+        }
       }
-      toast('Erro ao carregar catálogo');
       return null;
     }
+    homeLoadFailed = false;
 
     (res.continueWatching || []).forEach(function (ep) { cacheSeriesSeed(ep, true); });
     (res.watchlist || []).forEach(function (s) { cacheSeriesSeed(s, false); });
@@ -935,7 +977,9 @@
     if (String(searchInput.value || '').trim() !== q) return;
     clearChildren(searchGrid);
     if (!res || !res.returnValue) {
-      searchStatus.textContent = 'Erro ao buscar no catálogo.';
+      logApp('warn', ['[app:search]', res && res.errorCode, res && res.errorText]);
+      if (handleAuthExpired(res)) return;
+      searchStatus.textContent = friendlyError(res, 'Erro ao buscar no catálogo.');
       return;
     }
     var list = res.results || [];
@@ -1176,7 +1220,9 @@
     episodeList.dataset.scrollX = '0';
     episodeList.style.transform = 'translate3d(0, 0, 0)';
     if (!res || !res.returnValue) {
-      toast('Erro ao carregar episódios');
+      logApp('warn', ['[app:loadSeasonEpisodes]', res && res.errorCode, res && res.errorText]);
+      if (handleAuthExpired(res)) return;
+      toast(friendlyError(res, 'Erro ao carregar episódios'));
       return;
     }
     activeSeasonEpisodes = res.episodes || [];
@@ -1339,7 +1385,9 @@
     if (reqId !== activeSeriesReqId || !curPage || curPage.kind !== 'series') return;
 
     if (!res || !res.returnValue || !res.series) {
-      toast('Falha ao abrir série');
+      logApp('warn', ['[app:hydrateSeries]', res && res.errorCode, res && res.errorText]);
+      if (handleAuthExpired(res)) return;
+      toast(friendlyError(res, 'Falha ao abrir série'));
       shell.popPage();
       return;
     }
@@ -1436,7 +1484,10 @@
       profileHubData = null;
       loadHome(true, true);
     } else {
-      toast('Erro ao atualizar Minha Lista');
+      logApp('warn', ['[app:toggleWatchlist]', res && res.errorCode, res && res.errorText]);
+      if (!handleAuthExpired(res)) {
+        toast(friendlyError(res, 'Erro ao atualizar Minha Lista'));
+      }
     }
   });
 
@@ -1590,8 +1641,10 @@
     if (!activeCustomList || activeCustomList.listId !== list.listId) return null;
     clearChildren(profileListGrid);
     if (!res || !res.returnValue) {
+      logApp('warn', ['[app:customList]', res && res.errorCode, res && res.errorText]);
+      if (handleAuthExpired(res)) return null;
       profileListCount.textContent = '';
-      profileListEmpty.textContent = 'Não foi possível carregar esta Crunchylista.';
+      profileListEmpty.textContent = friendlyError(res, 'Não foi possível carregar esta Crunchylista.');
       return null;
     }
     var items = Array.isArray(res.items) ? res.items : [];
@@ -1666,7 +1719,10 @@
           else if (tabId === 'watchlist') renderWatchlistTab(true);
           else if (tabId === 'history') renderHistoryTab(true);
         } else {
-          toast('Falha ao trocar perfil');
+          logApp('warn', ['[app:switchProfile]', r && r.errorCode, r && r.errorText]);
+          if (!handleAuthExpired(r)) {
+            toast(friendlyError(r, 'Falha ao trocar perfil'));
+          }
         }
       },
       openedFromMenu
@@ -1702,15 +1758,28 @@
 
     var init = await bridge.call('deviceCodeInit', {});
     if (!init || !init.returnValue || !init.deviceCode) {
-      loginStatus.textContent = 'Erro ao gerar código: ' + ((init && init.errorText) || 'verifique a conexão');
+      logApp('warn', ['[app:deviceCodeInit]', init && init.errorCode, init && init.errorText]);
+      loginStatus.textContent = 'Erro ao gerar código: ' + friendlyError(init, 'verifique a conexão');
       return;
     }
     loginCode.textContent = init.userCode;
     loginStatus.textContent = 'Aguardando ativação em crunchyroll.com/activate...';
 
+    var pollNetFailures = 0;
     pollTimer = setInterval(async function () {
       var poll = await bridge.call('deviceCodePoll', { deviceCode: init.deviceCode, deviceId: init.deviceId });
-      if (poll && poll.returnValue && poll.pending) return;
+      if (poll && poll.returnValue && poll.pending) {
+        pollNetFailures = 0;
+        return;
+      }
+      if (poll && !poll.returnValue && (!poll.status || poll.errorCode === 'NETWORK_ERROR' || poll.errorCode === 'TIMEOUT')) {
+        pollNetFailures += 1;
+        logApp('warn', ['[app:deviceCodePoll] transient', pollNetFailures, poll.errorCode]);
+        if (pollNetFailures <= 5) {
+          loginStatus.textContent = 'Sem conexão — tentando reconectar (' + pollNetFailures + '/5)...';
+          return;
+        }
+      }
       stopDevicePoll();
       if (poll && poll.returnValue && poll.loggedIn) {
         toast('Conectado com sucesso!');
@@ -1720,12 +1789,15 @@
         loadProfileName();
         await loadHome(false);
       } else {
-        loginStatus.textContent = 'Código expirado. Clique em Gerar Novo Código.';
+        loginStatus.textContent = (poll && (poll.status === 400 || poll.status === 404 || poll.status === 410))
+          ? 'Código expirado. Clique em Gerar novo código.'
+          : friendlyError(poll, 'Código expirado. Clique em Gerar novo código.');
       }
     }, 5000);
   }
 
   btnRegenCode.addEventListener('click', startDeviceLogin);
+  global.addEventListener('beforeunload', stopDevicePoll);
 
   // ---------------- Direct Play via Remote Play/Pause Key ----------------
   async function handleAppMediaKey(code, focusedEl) {
@@ -1879,6 +1951,10 @@
 
     nav.setAppMediaHandler(handleAppMediaKey);
 
+    player.setOnAuthExpired(function () {
+      handleAuthExpired({ authExpired: true });
+    });
+
     player.setOnClose(function (closedMeta) {
       var page = shell.getActivePage();
       shell.refreshMenuVisibility();
@@ -1903,7 +1979,19 @@
       disableSearchInput();
       splashStatus.textContent = '';
       var sess = await bridge.call('getSession', {});
-      if (sess && sess.loggedIn) {
+      if (!sess || !sess.returnValue) {
+        logApp('error', ['[app:boot] getSession failed', sess && sess.errorCode, sess && sess.errorText]);
+        if (bootRetries < 2) {
+          bootRetries += 1;
+          splashStatus.textContent = friendlyError(sess, 'Erro ao conectar ao serviço local. Tentando novamente...');
+          setTimeout(boot, 3000);
+          return;
+        }
+        splashStatus.textContent = friendlyError(sess, 'Não foi possível conectar ao serviço local. Reinicie o app.');
+        return;
+      }
+      bootRetries = 0;
+      if (sess.loggedIn) {
         showTopView(shellView);
         initShellOnce();
         shell.activateTab('home', { instant: true });
@@ -1914,9 +2002,14 @@
         startDeviceLogin();
       }
     } catch (err) {
-      splashStatus.textContent = 'Erro ao iniciar: ' + (err.message || String(err));
+      logApp('error', ['[app:boot]', err && err.message]);
+      splashStatus.textContent = 'Erro ao iniciar: ' + ((err && err.message) || String(err));
     }
   }
+
+  global.addEventListener('unhandledrejection', function (evt) {
+    logApp('error', ['[unhandledrejection]', evt && evt.reason]);
+  });
 
   global.__crunchyShell = shell;
   global.__crunchyApp = {

@@ -361,7 +361,10 @@
     <div id="playerError" class="player-error">
       <div class="player-error-title" id="playerErrorTitle">Erro na reprodução</div>
       <div class="player-error-msg" id="playerErrorMsg"></div>
-      <button id="btnPlayerErrorBack" class="btn-action btn-solid" data-focusable="true">Voltar</button>
+      <div class="player-error-actions">
+        <button id="btnPlayerErrorRetry" class="btn-action btn-solid" data-focusable="true">Tentar novamente</button>
+        <button id="btnPlayerErrorBack" class="btn-action btn-glass" data-focusable="true">Voltar</button>
+      </div>
     </div>
 
     <!-- Subtle Skip Intro / Credits button -->
@@ -441,6 +444,7 @@
 
   <div id="toast" class="toast"></div>
 
+  <script src="js/logger.js"></script>
   <script src="js/bridge.js"></script>
   <script src="js/nav.js"></script>
   <script src="js/shell.js"></script>
