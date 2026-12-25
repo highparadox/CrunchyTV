@@ -6,6 +6,7 @@
   "description": "Standalone 10-Foot UI Crunchyroll client for LG webOS TV",
   "scripts": {
     "check": "node scripts/check.js",
+    "test": "node scripts/test.js",
     "package": "ares-package app service -o dist"
   },
   "devDependencies": {
