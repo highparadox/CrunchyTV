@@ -9,6 +9,8 @@
   // Views
   var splashView = document.getElementById('splashView');
   var splashStatus = document.getElementById('splashStatus');
+  var splashActions = document.getElementById('splashActions');
+  var btnSplashRetry = document.getElementById('btnSplashRetry');
   var loginView = document.getElementById('loginView');
   var loginCode = document.getElementById('loginCode');
   var loginStatus = document.getElementById('loginStatus');
@@ -110,8 +112,15 @@
   var heroTimer = null;
   var currentHeroItem = null;
   var pollTimer = null;
+  var pollRunId = 0;
+  var bootInFlight = false;
   var searchTimer = null;
   var toastTimer = null;
+
+  var POLL_MIN_MS = 3000;
+  var POLL_MAX_MS = 30000;
+  var POLL_DEFAULT_MS = 5000;
+  var MAX_SERIES_SEED_CACHE = 180;
 
   var activeSeries = null;
   var displayedSeriesId = null;
@@ -128,9 +137,8 @@
   var cachedProfiles = [];
   var activeProfileId = null;
   var activeProfileName = 'Perfil';
-  var seriesSeedCache = {};
+  var seriesSeedCache = new Map();
   var profileHubData = null;
-  var profileRailRefs = [];
   var activeCustomList = null;
   var homeRailRefs = []; // [{ id, section, track, cards }]
   var homeScrollOffset = 0;
@@ -172,8 +180,26 @@
     }
   }
 
-  function clearChildren(el) {
-    while (el && el.firstChild) el.removeChild(el.firstChild);
+  var clearChildren = global.CrunchyDom.clearChildren;
+
+  function getSeriesSeed(id) {
+    if (!id || !seriesSeedCache.has(id)) return null;
+    var val = seriesSeedCache.get(id);
+    seriesSeedCache.delete(id);
+    seriesSeedCache.set(id, val);
+    return val;
+  }
+
+  function setSeriesSeed(id, val) {
+    if (!id || !val) return;
+    if (seriesSeedCache.has(id)) {
+      seriesSeedCache.delete(id);
+    }
+    seriesSeedCache.set(id, val);
+    while (seriesSeedCache.size > MAX_SERIES_SEED_CACHE) {
+      var oldestKey = seriesSeedCache.keys().next().value;
+      seriesSeedCache.delete(oldestKey);
+    }
   }
 
   function shortAudioLabel(loc) {
@@ -513,7 +539,7 @@
     var sid = currentHeroItem.isEpisode ? currentHeroItem.item.seriesId : currentHeroItem.item.id;
     if (!sid) return;
     var seed = currentHeroItem.isEpisode
-      ? (seriesSeedCache[sid] || {
+      ? (getSeriesSeed(sid) || {
           id: sid,
           title: currentHeroItem.item.seriesTitle || '',
           heroWide: currentHeroItem.item.heroWide || currentHeroItem.item.thumbnail || '',
@@ -530,24 +556,25 @@
     if (isEpisode) {
       var sid = item.seriesId;
       if (!sid) return;
-      var prevEp = seriesSeedCache[sid];
+      var prevEp = getSeriesSeed(sid);
       if (!prevEp) {
-        seriesSeedCache[sid] = {
+        setSeriesSeed(sid, {
           id: sid,
           title: item.seriesTitle || '',
           description: '',
           heroWide: item.heroWide || item.thumbnail || '',
           posterWide: item.heroWide || item.thumbnail || '',
-        };
+        });
       } else {
         if (!prevEp.title && item.seriesTitle) prevEp.title = item.seriesTitle;
         if (!prevEp.heroWide && (item.heroWide || item.thumbnail)) prevEp.heroWide = item.heroWide || item.thumbnail;
+        setSeriesSeed(sid, prevEp);
       }
       return;
     }
     if (!item.id) return;
-    var prev = seriesSeedCache[item.id] || {};
-    seriesSeedCache[item.id] = {
+    var prev = getSeriesSeed(item.id) || {};
+    setSeriesSeed(item.id, {
       id: item.id,
       title: item.title || prev.title || '',
       description: item.description || prev.description || '',
@@ -557,7 +584,7 @@
       seasonCount: item.seasonCount || prev.seasonCount || null,
       isSubbed: item.isSubbed !== undefined ? Boolean(item.isSubbed) : Boolean(prev.isSubbed),
       isDubbed: item.isDubbed !== undefined ? Boolean(item.isDubbed) : Boolean(prev.isDubbed),
-    };
+    });
   }
 
   function makeSkelEl(cls) {
@@ -1272,7 +1299,7 @@
     seriesBtnProgress.classList.remove('visible');
     seriesBtnProgressFill.style.width = '0%';
 
-    var seed = seedArg || seriesSeedCache[seriesId] || null;
+    var seed = seedArg || getSeriesSeed(seriesId) || null;
     if (seed && (seed.title || seed.seriesTitle)) {
       applySeriesHeroContent(seed);
     } else {
@@ -1392,22 +1419,6 @@
   });
 
   // ---------------- Profile Hub & Switcher ----------------
-  function makeProfileCheckSvg() {
-    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('class', 'drawer-check');
-    svg.setAttribute('aria-hidden', 'true');
-    var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', 'M5 12.5l4.5 4.5L19 7.5');
-    path.setAttribute('fill', 'none');
-    path.setAttribute('stroke', 'currentColor');
-    path.setAttribute('stroke-width', '2.4');
-    path.setAttribute('stroke-linecap', 'round');
-    path.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(path);
-    return svg;
-  }
-
   async function loadProfileName() {
     var res = await bridge.call('listProfiles', {});
     if (!res || !res.returnValue || !Array.isArray(res.profiles)) return [];
@@ -1474,7 +1485,6 @@
     if (settingsWatchlistCount) settingsWatchlistCount.textContent = wlCount ? (wlCount === 1 ? '1 título' : wlCount + ' títulos') : 'Vazia';
     if (settingsHistoryCount) settingsHistoryCount.textContent = histCount ? (histCount === 1 ? '1 episódio' : histCount + ' episódios') : 'Vazio';
 
-    profileRailRefs = [];
     clearChildren(settingsCustomLists);
     var customLists = Array.isArray(profileHubData.customLists) ? profileHubData.customLists : [];
     if (customLists.length && settingsCustomLists && settingsCustomListsWrap) {
@@ -1638,20 +1648,37 @@
   });
 
   // ---------------- Login Flow ----------------
+  function normalizePollIntervalMs(rawInterval) {
+    var val = Number(rawInterval);
+    if (!isFinite(val) || val <= 0) return POLL_DEFAULT_MS;
+    var ms = val < 1000 ? val * 1000 : val;
+    return Math.max(POLL_MIN_MS, Math.min(POLL_MAX_MS, Math.round(ms)));
+  }
+
   function stopDevicePoll() {
+    pollRunId += 1;
     if (pollTimer) {
-      clearInterval(pollTimer);
+      clearTimeout(pollTimer);
       pollTimer = null;
     }
   }
 
   async function startDeviceLogin() {
     stopDevicePoll();
+    var runId = pollRunId;
     loginCode.textContent = '------';
     loginStatus.textContent = 'Gerando código de ativação...';
     nav.setMatrix([{ id: 'login', elements: [btnRegenCode], rememberCol: false }], 0, 0);
 
-    var init = await bridge.call('deviceCodeInit', {});
+    var init;
+    try {
+      init = await bridge.call('deviceCodeInit', {});
+    } catch (err) {
+      if (runId !== pollRunId) return;
+      loginStatus.textContent = 'Erro ao gerar código: ' + ((err && err.message) || 'verifique a conexão');
+      return;
+    }
+    if (runId !== pollRunId) return;
     if (!init || !init.returnValue || !init.deviceCode) {
       loginStatus.textContent = 'Erro ao gerar código: ' + ((init && init.errorText) || 'verifique a conexão');
       return;
@@ -1659,21 +1686,45 @@
     loginCode.textContent = init.userCode;
     loginStatus.textContent = 'Aguardando ativação em crunchyroll.com/activate...';
 
-    pollTimer = setInterval(async function () {
-      var poll = await bridge.call('deviceCodePoll', { deviceCode: init.deviceCode, deviceId: init.deviceId });
-      if (poll && poll.returnValue && poll.pending) return;
-      stopDevicePoll();
-      if (poll && poll.returnValue && poll.loggedIn) {
-        toast('Conectado com sucesso!');
-        showTopView(shellView);
-        initShellOnce();
-        shell.activateTab('home', { instant: true });
-        loadProfileName();
-        await loadHome(false);
-      } else {
-        loginStatus.textContent = 'Código expirado. Clique em Gerar Novo Código.';
-      }
-    }, 5000);
+    var intervalMs = normalizePollIntervalMs(init.interval);
+
+    function schedulePoll() {
+      if (runId !== pollRunId) return;
+      pollTimer = setTimeout(async function () {
+        pollTimer = null;
+        if (runId !== pollRunId) return;
+        var poll;
+        try {
+          poll = await bridge.call('deviceCodePoll', { deviceCode: init.deviceCode, deviceId: init.deviceId });
+        } catch (err) {
+          if (runId !== pollRunId) return;
+          stopDevicePoll();
+          loginStatus.textContent = 'Erro de rede ao verificar ativação. Clique em Gerar novo código.';
+          return;
+        }
+        if (runId !== pollRunId) return;
+        if (poll && poll.returnValue && poll.pending) {
+          if (poll.interval !== undefined) {
+            intervalMs = normalizePollIntervalMs(poll.interval);
+          }
+          schedulePoll();
+          return;
+        }
+        stopDevicePoll();
+        if (poll && poll.returnValue && poll.loggedIn) {
+          toast('Conectado com sucesso!');
+          showTopView(shellView);
+          initShellOnce();
+          shell.activateTab('home', { instant: true });
+          loadProfileName();
+          await loadHome(false);
+        } else {
+          loginStatus.textContent = 'Código expirado. Clique em Gerar novo código.';
+        }
+      }, intervalMs);
+    }
+
+    schedulePoll();
   }
 
   btnRegenCode.addEventListener('click', startDeviceLogin);
@@ -1849,12 +1900,20 @@
   }
 
   // ---------------- Boot ----------------
-  async function boot() {
+  async function boot(isRetry) {
+    if (bootInFlight) return;
+    bootInFlight = true;
     try {
       disableSearchInput();
-      splashStatus.textContent = '';
+      if (splashActions) splashActions.classList.add('is-hidden');
+      if (btnSplashRetry) btnSplashRetry.disabled = true;
+      nav.setMatrix([], 0, 0);
+      splashStatus.textContent = isRetry ? 'Reconectando ao serviço...' : '';
       var sess = await bridge.call('getSession', {});
-      if (sess && sess.loggedIn) {
+      if (!sess || sess.returnValue === false) {
+        throw new Error((sess && sess.errorText) || 'Serviço webOS indisponível');
+      }
+      if (sess.loggedIn) {
         showTopView(shellView);
         initShellOnce();
         shell.activateTab('home', { instant: true });
@@ -1865,8 +1924,20 @@
         startDeviceLogin();
       }
     } catch (err) {
-      splashStatus.textContent = 'Erro ao iniciar: ' + (err.message || String(err));
+      showTopView(splashView);
+      splashStatus.textContent = 'Erro ao iniciar: ' + ((err && err.message) || String(err));
+      if (btnSplashRetry) btnSplashRetry.disabled = false;
+      if (splashActions) splashActions.classList.remove('is-hidden');
+      if (btnSplashRetry) {
+        nav.setMatrix([{ id: 'splash-retry', elements: [btnSplashRetry], rememberCol: false }], 0, 0);
+      }
+    } finally {
+      bootInFlight = false;
     }
+  }
+
+  if (btnSplashRetry) {
+    btnSplashRetry.addEventListener('click', function () { boot(true); });
   }
 
   global.__crunchyShell = shell;
@@ -1882,5 +1953,5 @@
     play: function (ep) { return player.playEpisode(ep); },
   };
 
-  global.addEventListener('load', boot);
+  global.addEventListener('load', function () { boot(false); });
 })(window);

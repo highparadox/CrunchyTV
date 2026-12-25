@@ -113,6 +113,13 @@ button, input {
   color: var(--ink-secondary);
 }
 .splash-sub:empty { display: none; }
+.splash-actions {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.splash-actions.is-hidden { display: none; }
 
 /* ---------- GPU-only Skeleton Loader (animates opacity only, 60 fps) ---------- */
 @keyframes skelPulse {

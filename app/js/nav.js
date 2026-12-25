@@ -3,6 +3,7 @@
 
   var PRESS_FEEDBACK_MS = 80;
   var FOCUS_ZOOM_PX = 50;
+  var MAX_RAIL_MEMORY = 160;
 
   // Engine mode: 'matrix' (legacy linear/grid, used by Player/Login/dropdown) or 'spatial' (geometric directional)
   var mode = 'matrix';
@@ -134,6 +135,18 @@
     return railMemory;
   }
 
+  function setBoundedRecord(obj, key, value, maxSize) {
+    if (!obj || !key) return;
+    if (Object.prototype.hasOwnProperty.call(obj, key)) {
+      delete obj[key];
+    }
+    obj[key] = value;
+    var keys = Object.keys(obj);
+    while (keys.length > maxSize) {
+      delete obj[keys.shift()];
+    }
+  }
+
   function recordRailFocus(el) {
     var rail = getRailContainer(el);
     if (!rail) return;
@@ -142,8 +155,8 @@
     var items = getUsableFocusables(rail);
     var idx = items.indexOf(el);
     if (idx !== -1) {
-      activeRailMemoryMap()[railId] = idx;
-      railMemory[railId] = idx;
+      setBoundedRecord(activeRailMemoryMap(), railId, idx, MAX_RAIL_MEMORY);
+      setBoundedRecord(railMemory, railId, idx, MAX_RAIL_MEMORY);
     }
   }
 
@@ -211,7 +224,7 @@
     var row = rows[rowIndex];
     colIndex = Math.max(0, Math.min(row.elements.length - 1, nextCol));
     if (row.rememberCol) {
-      savedColByRowId[row.id] = colIndex;
+      setBoundedRecord(savedColByRowId, row.id, colIndex, MAX_RAIL_MEMORY);
     }
 
     var el = row.elements[colIndex];

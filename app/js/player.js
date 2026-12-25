@@ -367,21 +367,8 @@
   }
 
   // ---------------- Floating Audio/Subtitles & Quality Menu ----------------
-  function makeCheckSvg() {
-    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('class', 'drawer-check');
-    svg.setAttribute('aria-hidden', 'true');
-    var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', 'M5 12.5l4.5 4.5L19 7.5');
-    path.setAttribute('fill', 'none');
-    path.setAttribute('stroke', 'currentColor');
-    path.setAttribute('stroke-width', '2.4');
-    path.setAttribute('stroke-linecap', 'round');
-    path.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(path);
-    return svg;
-  }
+  var clearChildren = global.CrunchyDom.clearChildren;
+  var makeCheckmarkSvg = global.CrunchyDom.makeCheckmarkSvg;
 
   function closeDrawer() {
     drawerOpen = false;
@@ -423,7 +410,7 @@
       span.textContent = item.label;
       btn.appendChild(span);
       if (item.active) {
-        btn.appendChild(makeCheckSvg());
+        btn.appendChild(makeCheckmarkSvg());
         if (!firstActive) firstActive = btn;
       }
       btn.addEventListener('click', function () {
@@ -440,7 +427,7 @@
     drawerMode = 'lang';
     lastDrawerTriggerBtn = osdLangBtn;
     drawerTitle.textContent = 'Áudio e legendas';
-    while (drawerContent.firstChild) drawerContent.removeChild(drawerContent.firstChild);
+    clearChildren(drawerContent);
     drawerFooter.textContent = '';
 
     var audioItems = activeVersions.slice().sort(function (a, b) {
@@ -510,7 +497,7 @@
     drawerMode = 'quality';
     lastDrawerTriggerBtn = osdQualityBtn;
     drawerTitle.textContent = 'Qualidade';
-    while (drawerContent.firstChild) drawerContent.removeChild(drawerContent.firstChild);
+    clearChildren(drawerContent);
 
     var options = [
       { label: 'Automática (prioriza 1080p)', cap: 'auto' },
@@ -538,8 +525,8 @@
 
   // ---------------- Cinema DOM Subtitles ----------------
   function clearSubDom() {
-    while (subTop.firstChild) subTop.removeChild(subTop.firstChild);
-    while (subBottom.firstChild) subBottom.removeChild(subBottom.firstChild);
+    clearChildren(subTop);
+    clearChildren(subBottom);
   }
 
   function appendSafeCueText(parentEl, rawText) {
