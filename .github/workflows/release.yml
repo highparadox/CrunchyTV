@@ -35,6 +35,9 @@ jobs:
             npm run check
           fi
 
+      - name: Run unit tests
+        run: npm test
+
       - name: Package .ipk
         run: npm run package
 

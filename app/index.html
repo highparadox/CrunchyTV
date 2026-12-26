@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.crunchyroll.com https://*.crunchyrollcdn.com https://*.vrv.co; media-src 'self' blob: https://*.crunchyroll.com https://*.crunchyrollcdn.com https://*.vrv.co; connect-src 'self' blob: https://*.crunchyroll.com https://*.crunchyrollcdn.com https://*.crunchyrollsvc.com https://*.vrv.co; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
   <title>CrunchyTV</title>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="styles.css">
@@ -16,13 +17,24 @@
     <div class="splash-sub" id="splashStatus"></div>
   </div>
 
-  <!-- Login View (Device Code) -->
+  <!-- Login View (QR Code + Device Code fallback) -->
   <div id="loginView" class="view login-view">
     <div class="login-card">
       <img class="brand-logo-img brand-logo-lg" src="brandIcon.png" alt="CrunchyTV">
       <h1>Crunchy<span class="brand-accent">TV</span></h1>
-      <p class="login-desc">Acesse <strong>crunchyroll.com/activate</strong> no celular ou computador e digite o código abaixo.</p>
-      <div id="loginCode" class="login-code">------</div>
+      <p class="login-desc">Escaneie o QR Code com o celular ou acesse <strong>crunchyroll.com/activate</strong> para conectar sua conta.</p>
+      <div class="login-methods">
+        <div class="login-method-qr">
+          <div id="loginQrBox" class="login-qr-box is-loading" aria-label="QR Code de ativação"></div>
+          <div class="login-method-hint">Aponte a câmera do celular</div>
+        </div>
+        <div class="login-divider" aria-hidden="true"><span>ou</span></div>
+        <div class="login-method-code">
+          <div class="login-method-label">Digite o código em <strong>crunchyroll.com/activate</strong></div>
+          <div id="loginCode" class="login-code">------</div>
+          <div id="loginExpiry" class="login-method-hint"></div>
+        </div>
+      </div>
       <div id="loginStatus" class="login-status">Gerando código de ativação...</div>
       <div class="login-actions">
         <button id="btnRegenCode" class="btn-action btn-solid" data-focusable="true">Gerar novo código</button>
@@ -361,7 +373,10 @@
     <div id="playerError" class="player-error">
       <div class="player-error-title" id="playerErrorTitle">Erro na reprodução</div>
       <div class="player-error-msg" id="playerErrorMsg"></div>
-      <button id="btnPlayerErrorBack" class="btn-action btn-solid" data-focusable="true">Voltar</button>
+      <div class="player-error-actions">
+        <button id="btnPlayerErrorRetry" class="btn-action btn-solid" data-focusable="true">Tentar novamente</button>
+        <button id="btnPlayerErrorBack" class="btn-action btn-glass" data-focusable="true">Voltar</button>
+      </div>
     </div>
 
     <!-- Subtle Skip Intro / Credits button -->
@@ -441,11 +456,12 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="vendor/shaka-player.compiled.js"></script>
+  <script src="js/logger.js"></script>
   <script src="js/bridge.js"></script>
   <script src="js/nav.js"></script>
   <script src="js/shell.js"></script>
   <script src="js/player.js"></script>
+  <script src="js/qrcode.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

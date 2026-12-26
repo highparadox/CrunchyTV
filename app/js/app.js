@@ -10,7 +10,9 @@
   var splashView = document.getElementById('splashView');
   var splashStatus = document.getElementById('splashStatus');
   var loginView = document.getElementById('loginView');
+  var loginQrBox = document.getElementById('loginQrBox');
   var loginCode = document.getElementById('loginCode');
+  var loginExpiry = document.getElementById('loginExpiry');
   var loginStatus = document.getElementById('loginStatus');
   var btnRegenCode = document.getElementById('btnRegenCode');
   var shellView = document.getElementById('shellView');
@@ -134,7 +136,33 @@
   var activeCustomList = null;
   var homeRailRefs = []; // [{ id, section, track, cards }]
   var homeScrollOffset = 0;
+  var activeHomeRailIdx = -2;
+  var heroLoadSeq = 0;
+  var shakaPreloadScheduled = false;
+  var homeLoadFailed = false;
+  var bootRetries = 0;
   var shellInitialized = false;
+
+  function logApp(level, args) {
+    if (global.CrunchyLog && typeof global.CrunchyLog[level] === 'function') {
+      global.CrunchyLog[level].apply(global.CrunchyLog, args);
+    }
+  }
+
+  function friendlyError(res, fallback) {
+    return (res && res.errorText) || fallback;
+  }
+
+  function handleAuthExpired(res) {
+    if (res && res.authExpired) {
+      stopDevicePoll();
+      toast('Sessão expirada. Faça login novamente.');
+      showTopView(loginView);
+      startDeviceLogin();
+      return true;
+    }
+    return false;
+  }
 
   // ---------------- Utilities ----------------
   function toast(msg) {
@@ -202,37 +230,52 @@
   }
 
   // ---------------- Hero Stage Scroll, Fade & Horizontal Anchor ----------------
-  function updateHomeRailOpacities(scrollY) {
-    var shelfBase = shelfStage ? shelfStage.offsetTop : 888;
+  function updateHomeRailOpacities(scrollY, shelfBase, offsets) {
+    var base = typeof shelfBase === 'number' ? shelfBase : (shelfStage ? shelfStage.offsetTop : 888);
+    var tops = offsets;
+    if (!tops) {
+      tops = [];
+      for (var r = 0; r < homeRailRefs.length; r += 1) {
+        tops.push(homeRailRefs[r].section.offsetTop);
+      }
+    }
     for (var i = 0; i < homeRailRefs.length; i += 1) {
-      var ref = homeRailRefs[i];
-      var y = (shelfBase + ref.section.offsetTop) - scrollY;
+      var y = (base + tops[i]) - scrollY;
       var alpha = Math.max(0, Math.min(1, (y - 70) / 100));
-      ref.section.style.opacity = alpha.toFixed(3);
+      homeRailRefs[i].section.style.opacity = alpha.toFixed(3);
     }
   }
 
   function scrollHomeCanvas(railIdx) {
+    if (railIdx === activeHomeRailIdx) return;
+    activeHomeRailIdx = railIdx;
+
+    // Batch all layout reads BEFORE any style writes
+    var shelfBase = shelfStage ? shelfStage.offsetTop : 888;
+    var tops = [];
+    for (var i = 0; i < homeRailRefs.length; i += 1) {
+      tops.push(homeRailRefs[i].section.offsetTop);
+    }
+
     if (railIdx < 0 || !homeRailRefs[railIdx]) {
       homeScrollOffset = 0;
       homeCanvas.style.transform = 'translate3d(0, 0px, 0)';
       homeFoldDim.style.opacity = '0';
-      updateHomeRailOpacities(0);
+      updateHomeRailOpacities(0, shelfBase, tops);
       shell.reportScroll(0);
       return;
     }
-    var shelfBase = shelfStage ? shelfStage.offsetTop : 888;
-    var railTop = shelfBase + homeRailRefs[railIdx].section.offsetTop;
+    var railTop = shelfBase + tops[railIdx];
     var scrollY = Math.max(0, railTop - 160);
     homeScrollOffset = scrollY;
     homeCanvas.style.transform = 'translate3d(0, -' + Math.round(scrollY) + 'px, 0)';
     homeFoldDim.style.opacity = '0.72';
-    updateHomeRailOpacities(scrollY);
+    updateHomeRailOpacities(scrollY, shelfBase, tops);
     shell.reportScroll(scrollY);
   }
 
-  function translateHorizontalTrack(trackEl, cardEl) {
-    if (!trackEl || !cardEl) return;
+  function computeHorizontalTrackX(trackEl, cardEl) {
+    if (!trackEl || !cardEl) return null;
     var wrap = trackEl.parentElement;
     var wrapWidth = wrap ? wrap.clientWidth : 1920;
     var padSide = 80;
@@ -247,9 +290,18 @@
     } else if (cardRight > curX + visibleWidth) {
       nextX = cardRight - visibleWidth;
     }
-    nextX = Math.max(0, Math.min(maxScroll, nextX));
+    return Math.max(0, Math.min(maxScroll, nextX));
+  }
+
+  function applyHorizontalTrackX(trackEl, nextX) {
+    if (!trackEl || nextX === null || nextX === undefined) return;
     trackEl.dataset.scrollX = String(nextX);
     trackEl.style.transform = 'translate3d(-' + Math.round(nextX) + 'px, 0, 0)';
+  }
+
+  function translateHorizontalTrack(trackEl, cardEl) {
+    var nextX = computeHorizontalTrackX(trackEl, cardEl);
+    applyHorizontalTrackX(trackEl, nextX);
   }
 
   function updateSeriesFold() {
@@ -280,8 +332,10 @@
           }
         }
         if (railIdx >= 0) {
+          var track = homeRailRefs[railIdx].track;
+          var nextX = computeHorizontalTrackX(track, el);
           scrollHomeCanvas(railIdx);
-          translateHorizontalTrack(homeRailRefs[railIdx].track, el);
+          applyHorizontalTrackX(track, nextX);
         } else {
           scrollHomeCanvas(-1);
         }
@@ -295,6 +349,7 @@
   }
 
   function resetHomeToTop(entry) {
+    activeHomeRailIdx = -2;
     scrollHomeCanvas(-1);
     if (homeRailRefs[0]) {
       homeRailRefs[0].track.dataset.scrollX = '0';
@@ -477,12 +532,21 @@
       var nextImg = heroLayerToggle ? heroBgA : heroBgB;
       var prevImg = heroLayerToggle ? heroBgB : heroBgA;
       if (prevImg.src !== bgUrl) {
-        nextImg.onload = function () {
+        var seq = ++heroLoadSeq;
+        var swap = function () {
+          if (seq !== heroLoadSeq) return;
           nextImg.classList.add('visible');
           prevImg.classList.remove('visible');
           heroLayerToggle = !heroLayerToggle;
         };
+        nextImg.onload = null;
+        nextImg.onerror = null;
         nextImg.src = bgUrl;
+        if (typeof nextImg.decode === 'function') {
+          nextImg.decode().then(swap, swap);
+        } else {
+          nextImg.onload = swap;
+        }
       }
     }
   }
@@ -504,6 +568,10 @@
   }
 
   heroPlayBtn.addEventListener('click', function () {
+    if (homeLoadFailed) {
+      loadHome(false, true);
+      return;
+    }
     if (!currentHeroItem) return;
     if (currentHeroItem.isEpisode) player.playEpisode(currentHeroItem.item);
     else openSeries(currentHeroItem.item.id, true, currentHeroItem.item);
@@ -783,7 +851,7 @@
   }
 
   // ---------------- Home Loader ----------------
-  async function loadHome(preserveFocus) {
+  async function loadHome(preserveFocus, forceRefresh) {
     var isCold = homeRailRefs.length === 0;
     if (isCold) {
       heroContent.classList.add('is-loading-hero');
@@ -795,16 +863,31 @@
       homeRails.appendChild(buildRailSkeletonSection('', false, 6));
     }
 
-    var res = await bridge.call('getHomeData', { locale: 'pt-BR' });
+    var res = await bridge.call('getHomeData', { locale: 'pt-BR', forceRefresh: Boolean(forceRefresh) });
     if (!res || !res.returnValue) {
+      logApp('warn', ['[app:loadHome]', res && res.errorCode, res && res.errorText]);
+      if (handleAuthExpired(res)) return null;
+      var homeErrMsg = friendlyError(res, 'Erro ao carregar catálogo');
+      toast(homeErrMsg);
       if (isCold) {
+        homeLoadFailed = true;
         heroContent.classList.remove('is-loading-hero');
         heroSkeleton.classList.remove('visible');
         clearChildren(homeRails);
+        heroTitle.textContent = 'Não foi possível carregar o catálogo';
+        heroMetaLine.textContent = '';
+        heroDesc.textContent = friendlyError(res, 'Verifique sua conexão e tente novamente.');
+        heroPlayLabel.textContent = 'Tentar novamente';
+        heroBtnProgress.classList.remove('visible');
+        heroPlayBtn.disabled = false;
+        heroInfoBtn.style.display = 'none';
+        if (shell.getActiveTabId() === 'home' && shell.getActivePage() && shell.getActivePage().kind === 'root' && !isOverlayBlocking()) {
+          bindHomeScope(shell.getActivePage(), heroPlayBtn);
+        }
       }
-      toast('Erro ao carregar catálogo');
       return null;
     }
+    homeLoadFailed = false;
 
     (res.continueWatching || []).forEach(function (ep) { cacheSeriesSeed(ep, true); });
     (res.watchlist || []).forEach(function (s) { cacheSeriesSeed(s, false); });
@@ -821,6 +904,7 @@
     cachedHomeWatchlist = Array.isArray(res.watchlist) ? res.watchlist : [];
     clearChildren(homeRails);
     homeRailRefs = [];
+    activeHomeRailIdx = -2;
 
     var r1 = renderRail('Continuar assistindo', res.continueWatching, 'episode', true, 'home-continue');
     var r2 = renderRail('Minha lista', res.watchlist, 'series', true, 'home-watchlist');
@@ -849,6 +933,12 @@
         scrollHomeCanvas(-1);
         bindHomeScope(homeEntry, heroPlayBtn);
       }
+    }
+    if (!shakaPreloadScheduled) {
+      shakaPreloadScheduled = true;
+      setTimeout(function () {
+        if (player.preload) player.preload();
+      }, 3000);
     }
     return res;
   }
@@ -889,7 +979,9 @@
     if (String(searchInput.value || '').trim() !== q) return;
     clearChildren(searchGrid);
     if (!res || !res.returnValue) {
-      searchStatus.textContent = 'Erro ao buscar no catálogo.';
+      logApp('warn', ['[app:search]', res && res.errorCode, res && res.errorText]);
+      if (handleAuthExpired(res)) return;
+      searchStatus.textContent = friendlyError(res, 'Erro ao buscar no catálogo.');
       return;
     }
     var list = res.results || [];
@@ -1130,7 +1222,9 @@
     episodeList.dataset.scrollX = '0';
     episodeList.style.transform = 'translate3d(0, 0, 0)';
     if (!res || !res.returnValue) {
-      toast('Erro ao carregar episódios');
+      logApp('warn', ['[app:loadSeasonEpisodes]', res && res.errorCode, res && res.errorText]);
+      if (handleAuthExpired(res)) return;
+      toast(friendlyError(res, 'Erro ao carregar episódios'));
       return;
     }
     activeSeasonEpisodes = res.episodes || [];
@@ -1293,7 +1387,9 @@
     if (reqId !== activeSeriesReqId || !curPage || curPage.kind !== 'series') return;
 
     if (!res || !res.returnValue || !res.series) {
-      toast('Falha ao abrir série');
+      logApp('warn', ['[app:hydrateSeries]', res && res.errorCode, res && res.errorText]);
+      if (handleAuthExpired(res)) return;
+      toast(friendlyError(res, 'Falha ao abrir série'));
       shell.popPage();
       return;
     }
@@ -1366,6 +1462,9 @@
             bindSeriesScope(entry, preferredEl);
           }
         },
+        onPop: function () {
+          seriesBg.removeAttribute('src');
+        },
       });
     }
     await hydrateSeries(seriesId, autoPlayFirst, seedArg);
@@ -1385,9 +1484,12 @@
       updateWatchlistBtn();
       toast(activeSeriesInWatchlist ? 'Adicionado à Minha Lista' : 'Removido da Minha Lista');
       profileHubData = null;
-      loadHome(true);
+      loadHome(true, true);
     } else {
-      toast('Erro ao atualizar Minha Lista');
+      logApp('warn', ['[app:toggleWatchlist]', res && res.errorCode, res && res.errorText]);
+      if (!handleAuthExpired(res)) {
+        toast(friendlyError(res, 'Erro ao atualizar Minha Lista'));
+      }
     }
   });
 
@@ -1541,8 +1643,10 @@
     if (!activeCustomList || activeCustomList.listId !== list.listId) return null;
     clearChildren(profileListGrid);
     if (!res || !res.returnValue) {
+      logApp('warn', ['[app:customList]', res && res.errorCode, res && res.errorText]);
+      if (handleAuthExpired(res)) return null;
       profileListCount.textContent = '';
-      profileListEmpty.textContent = 'Não foi possível carregar esta Crunchylista.';
+      profileListEmpty.textContent = friendlyError(res, 'Não foi possível carregar esta Crunchylista.');
       return null;
     }
     var items = Array.isArray(res.items) ? res.items : [];
@@ -1611,13 +1715,16 @@
           shell.updateProfileIdentity(p);
           toast('Perfil alterado para ' + activeProfileName);
           profileHubData = null;
-          await loadHome(false);
+          await loadHome(false, true);
           var tabId = shell.getActiveTabId();
           if (tabId === 'profile') loadProfileHub(true);
           else if (tabId === 'watchlist') renderWatchlistTab(true);
           else if (tabId === 'history') renderHistoryTab(true);
         } else {
-          toast('Falha ao trocar perfil');
+          logApp('warn', ['[app:switchProfile]', r && r.errorCode, r && r.errorText]);
+          if (!handleAuthExpired(r)) {
+            toast(friendlyError(r, 'Falha ao trocar perfil'));
+          }
         }
       },
       openedFromMenu
@@ -1647,21 +1754,55 @@
 
   async function startDeviceLogin() {
     stopDevicePoll();
+    if (loginQrBox) {
+      clearChildren(loginQrBox);
+      loginQrBox.classList.add('is-loading');
+    }
+    if (loginExpiry) loginExpiry.textContent = '';
     loginCode.textContent = '------';
     loginStatus.textContent = 'Gerando código de ativação...';
     nav.setMatrix([{ id: 'login', elements: [btnRegenCode], rememberCol: false }], 0, 0);
 
     var init = await bridge.call('deviceCodeInit', {});
     if (!init || !init.returnValue || !init.deviceCode) {
-      loginStatus.textContent = 'Erro ao gerar código: ' + ((init && init.errorText) || 'verifique a conexão');
+      logApp('warn', ['[app:deviceCodeInit]', init && init.errorCode, init && init.errorText]);
+      loginStatus.textContent = 'Erro ao gerar código: ' + friendlyError(init, 'verifique a conexão');
       return;
     }
-    loginCode.textContent = init.userCode;
-    loginStatus.textContent = 'Aguardando ativação em crunchyroll.com/activate...';
+    loginCode.textContent = String(init.userCode || '').toUpperCase();
+    if (loginExpiry && init.expiresIn) {
+      var mins = Math.max(1, Math.round(Number(init.expiresIn) / 60));
+      loginExpiry.textContent = 'Válido por ' + mins + ' min';
+    }
+    if (loginQrBox && global.CrunchyQR && typeof global.CrunchyQR.renderSvg === 'function') {
+      try {
+        var activationUrl = init.verificationUri ||
+          ('https://www.crunchyroll.com/activate?code=' + encodeURIComponent(init.userCode));
+        var qrSvg = global.CrunchyQR.renderSvg(activationUrl, { label: 'QR Code para ativar CrunchyTV' });
+        clearChildren(loginQrBox);
+        loginQrBox.appendChild(qrSvg);
+        loginQrBox.classList.remove('is-loading');
+      } catch (qrErr) {
+        logApp('warn', ['[app:qr]', qrErr && qrErr.message]);
+      }
+    }
+    loginStatus.textContent = 'Escaneie o QR Code ou digite o código em crunchyroll.com/activate...';
 
+    var pollNetFailures = 0;
     pollTimer = setInterval(async function () {
       var poll = await bridge.call('deviceCodePoll', { deviceCode: init.deviceCode, deviceId: init.deviceId });
-      if (poll && poll.returnValue && poll.pending) return;
+      if (poll && poll.returnValue && poll.pending) {
+        pollNetFailures = 0;
+        return;
+      }
+      if (poll && !poll.returnValue && (!poll.status || poll.errorCode === 'NETWORK_ERROR' || poll.errorCode === 'TIMEOUT')) {
+        pollNetFailures += 1;
+        logApp('warn', ['[app:deviceCodePoll] transient', pollNetFailures, poll.errorCode]);
+        if (pollNetFailures <= 5) {
+          loginStatus.textContent = 'Sem conexão — tentando reconectar (' + pollNetFailures + '/5)...';
+          return;
+        }
+      }
       stopDevicePoll();
       if (poll && poll.returnValue && poll.loggedIn) {
         toast('Conectado com sucesso!');
@@ -1671,12 +1812,15 @@
         loadProfileName();
         await loadHome(false);
       } else {
-        loginStatus.textContent = 'Código expirado. Clique em Gerar Novo Código.';
+        loginStatus.textContent = (poll && (poll.status === 400 || poll.status === 404 || poll.status === 410))
+          ? 'Código expirado. Clique em Gerar novo código.'
+          : friendlyError(poll, 'Código expirado. Clique em Gerar novo código.');
       }
     }, 5000);
   }
 
   btnRegenCode.addEventListener('click', startDeviceLogin);
+  global.addEventListener('beforeunload', stopDevicePoll);
 
   // ---------------- Direct Play via Remote Play/Pause Key ----------------
   async function handleAppMediaKey(code, focusedEl) {
@@ -1830,6 +1974,10 @@
 
     nav.setAppMediaHandler(handleAppMediaKey);
 
+    player.setOnAuthExpired(function () {
+      handleAuthExpired({ authExpired: true });
+    });
+
     player.setOnClose(function (closedMeta) {
       var page = shell.getActivePage();
       shell.refreshMenuVisibility();
@@ -1843,7 +1991,7 @@
         renderHistoryTab(true);
       } else {
         shell.bindEntryFocus(page, page ? page.lastFocusedEl : null);
-        loadHome(true);
+        loadHome(true, true);
       }
     });
   }
@@ -1854,7 +2002,19 @@
       disableSearchInput();
       splashStatus.textContent = '';
       var sess = await bridge.call('getSession', {});
-      if (sess && sess.loggedIn) {
+      if (!sess || !sess.returnValue) {
+        logApp('error', ['[app:boot] getSession failed', sess && sess.errorCode, sess && sess.errorText]);
+        if (bootRetries < 2) {
+          bootRetries += 1;
+          splashStatus.textContent = friendlyError(sess, 'Erro ao conectar ao serviço local. Tentando novamente...');
+          setTimeout(boot, 3000);
+          return;
+        }
+        splashStatus.textContent = friendlyError(sess, 'Não foi possível conectar ao serviço local. Reinicie o app.');
+        return;
+      }
+      bootRetries = 0;
+      if (sess.loggedIn) {
         showTopView(shellView);
         initShellOnce();
         shell.activateTab('home', { instant: true });
@@ -1865,9 +2025,14 @@
         startDeviceLogin();
       }
     } catch (err) {
-      splashStatus.textContent = 'Erro ao iniciar: ' + (err.message || String(err));
+      logApp('error', ['[app:boot]', err && err.message]);
+      splashStatus.textContent = 'Erro ao iniciar: ' + ((err && err.message) || String(err));
     }
   }
+
+  global.addEventListener('unhandledrejection', function (evt) {
+    logApp('error', ['[unhandledrejection]', evt && evt.reason]);
+  });
 
   global.__crunchyShell = shell;
   global.__crunchyApp = {

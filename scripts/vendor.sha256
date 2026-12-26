@@ -1,0 +1,3 @@
+# SHA-256 of vendored third-party files (verified by `npm run check`).
+# shaka-player@4.11.0 -> dist/shaka-player.compiled.js (identical to the npm tarball)
+94ebf6648ec5033396dacab75a27078049ed38c39205930f8acd64ce87d16efc  app/vendor/shaka-player.compiled.js

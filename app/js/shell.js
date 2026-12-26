@@ -140,6 +140,7 @@
     sideMenuEl.classList.toggle('state-pill', menuState === 'pill');
     sideMenuEl.classList.toggle('state-expanded', menuState === 'expanded');
     sideMenuEl.setAttribute('aria-hidden', menuState === 'hidden' ? 'true' : 'false');
+    sideMenuExpanded.setAttribute('aria-hidden', menuState === 'expanded' ? 'false' : 'true');
   }
 
   function setMenuState(nextState) {

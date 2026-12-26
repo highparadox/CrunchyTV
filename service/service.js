@@ -11,6 +11,50 @@ const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
 const { convertAssToVtt } = require('./assToVtt');
+const { isAllowedUrl, canInjectAuth, logDenied } = require('./hosts');
+const { createTtlCache } = require('./cache');
+const logger = require('./logger');
+const { createAuthExpiredError, classifyServiceError } = require('./errors');
+const {
+  buildAvatarUrl,
+  redactToken,
+  tryParseJson,
+  isCloudflareBlocked,
+  normalizeVersions,
+  normalizeSeriesCard,
+  normalizeEpisodePanel,
+  normalizeTrackList,
+  buildMultipartForm,
+} = require('./normalizers');
+
+function respondError(message, err, extra) {
+  const opts = extra || {};
+  const info = classifyServiceError(err, opts);
+  logger.warn(
+    '[service] ' + info.errorCode +
+    (opts.op ? ' op=' + opts.op : '') +
+    ' ' + ((err && err.message) || info.errorText)
+  );
+  const out = Object.assign({
+    returnValue: false,
+    errorCode: info.errorCode,
+    errorText: info.errorText,
+    authExpired: info.authExpired,
+    retryable: info.retryable,
+  }, opts);
+  delete out.op;
+  message.respond(out);
+}
+
+const apiCache = createTtlCache({ maxEntries: 50 });
+const HOME_CACHE_TTL_MS = 60 * 1000;
+const SERIES_CACHE_TTL_MS = 120 * 1000;
+const SEASON_CACHE_TTL_MS = 90 * 1000;
+
+function cacheScopeKey() {
+  const s = loadSession();
+  return (s && (s.profileId || s.accountId)) || 'anon';
+}
 
 const SERVICE_ID = 'com.crunchytv.app.service';
 const service = new Service(SERVICE_ID);
@@ -19,14 +63,6 @@ const API_HOST = 'beta-api.crunchyroll.com';
 const PLAY_SERVICE_BASE = 'https://cr-play-service.prd.crunchyrollsvc.com';
 const LICENSE_URL = 'https://cr-license-proxy.prd.crunchyrollsvc.com/v1/license/widevine';
 const SKIP_EVENTS_BASE = 'https://static.crunchyroll.com/skip-events/production';
-const AVATAR_BASE = 'https://static.crunchyroll.com/assets/avatar/170x170';
-
-function buildAvatarUrl(avatarFile) {
-  const file = String(avatarFile || '').trim();
-  if (!file) return '';
-  if (/^https?:\/\//i.test(file)) return file;
-  return AVATAR_BASE + '/' + encodeURIComponent(file);
-}
 
 const DEFAULT_BASIC_AUTH =
   'Basic aXZxd2Jjd2Jwd3pqMHFncm5obGc6M19VemczeWNEMGUtTTd4bXdhdG5PblNjVnZodEluS2I=';
@@ -72,12 +108,6 @@ const pooledHttpAgent = new http.Agent({
 
 // ---------------- Utility Helpers ----------------
 
-function redactToken(value) {
-  if (typeof value !== 'string' || value.length === 0) return value;
-  if (value.length <= 12) return '[redacted len=' + value.length + ']';
-  return value.slice(0, 6) + '...' + value.slice(-4) + ' (len=' + value.length + ')';
-}
-
 function decompressBody(buffer, contentEncoding) {
   if (!buffer || buffer.length === 0) return Buffer.alloc(0);
   const enc = String(contentEncoding || '').toLowerCase().trim();
@@ -89,23 +119,6 @@ function decompressBody(buffer, contentEncoding) {
     return buffer;
   }
   return buffer;
-}
-
-function tryParseJson(text) {
-  if (!text) return null;
-  try {
-    return JSON.parse(text);
-  } catch (e) {
-    return null;
-  }
-}
-
-function isCloudflareBlocked(status, headers, bodyText) {
-  if (status !== 403) return false;
-  if (headers && headers['cf-mitigated']) return true;
-  return /cloudflare|attention required|just a moment|cf-browser-verification/i.test(
-    String(bodyText || '')
-  );
 }
 
 function doRawRequest(opts) {
@@ -183,6 +196,10 @@ async function fetchUrlWithRedirects(urlStr, opts) {
   const startTotal = Date.now();
 
   for (let i = 0; i <= MAX_REDIRECTS; i += 1) {
+    if (opts && opts.restrictHosts && !isAllowedUrl(currentUrl)) {
+      logDenied('redirect', currentUrl);
+      throw new Error('Blocked: host not allowed.');
+    }
     const parsed = new URL(currentUrl);
     if (parsed.protocol !== 'https:') {
       throw new Error('Only https:// URLs are allowed: ' + parsed.protocol);
@@ -217,152 +234,6 @@ async function fetchUrlWithRedirects(urlStr, opts) {
   }
 
   throw new Error('Too many redirects fetching ' + urlStr);
-}
-
-// ---------------- Image & Content Normalizers ----------------
-
-function pickImage(imagesObj, key, targetWidth) {
-  if (!imagesObj || !imagesObj[key]) return '';
-  const groups = imagesObj[key];
-  const list = Array.isArray(groups[0]) ? groups[0] : (Array.isArray(groups) ? groups : []);
-  if (!list.length) return '';
-
-  const sorted = list
-    .filter(function (img) { return img && img.source; })
-    .slice()
-    .sort(function (a, b) { return Number(a.width || 0) - Number(b.width || 0); });
-  if (!sorted.length) return '';
-
-  const chosen = sorted.find(function (img) { return Number(img.width || 0) >= targetWidth; });
-  return (chosen || sorted[sorted.length - 1]).source;
-}
-
-function resolvePreferredGuid(versions, fallbackId, preferredAudio) {
-  const audio = preferredAudio || PREFERRED_AUDIO;
-  if (Array.isArray(versions) && versions.length > 0) {
-    const match = versions.find(function (v) { return v && v.audio_locale === audio; });
-    if (match && (match.guid || match.media_guid)) {
-      return { guid: match.guid || match.media_guid, audioLocale: match.audio_locale || audio };
-    }
-    const orig = versions.find(function (v) { return v && v.original; });
-    if (orig && (orig.guid || orig.media_guid)) {
-      return { guid: orig.guid || orig.media_guid, audioLocale: orig.audio_locale || null };
-    }
-  }
-  return { guid: fallbackId, audioLocale: null };
-}
-
-function normalizeVersions(versions) {
-  if (!Array.isArray(versions)) return [];
-  return versions
-    .filter(function (v) { return v && (v.guid || v.media_guid); })
-    .map(function (v) {
-      return {
-        guid: v.guid || v.media_guid,
-        audioLocale: v.audio_locale || v.audioLocale || '',
-        original: Boolean(v.original),
-      };
-    });
-}
-
-function normalizeSeriesCard(item) {
-  if (!item || !item.id) return null;
-  const meta = item.series_metadata || item.movie_listing_metadata || {};
-  const images = item.images || {};
-  return {
-    id: item.id,
-    type: item.type || 'series',
-    title: item.title || '',
-    description: item.description || item.promo_description || '',
-    posterTall: pickImage(images, 'poster_tall', 480) || pickImage(images, 'poster_wide', 600),
-    posterWide: pickImage(images, 'poster_wide', 1200) || pickImage(images, 'poster_tall', 750),
-    heroWide: pickImage(images, 'poster_wide', 1440) || pickImage(images, 'poster_tall', 960),
-    year: meta.series_launch_year || null,
-    isDubbed: Boolean(meta.is_dubbed),
-    isSubbed: Boolean(meta.is_subbed),
-    seasonCount: meta.season_count || null,
-    episodeCount: meta.episode_count || null,
-  };
-}
-
-function normalizeEpisodePanel(panel, playhead, fullyWatched) {
-  if (!panel || !panel.id) return null;
-  const meta = panel.episode_metadata || panel;
-  const images = panel.images || {};
-  const versions = meta.versions || panel.versions || [];
-  const pref = resolvePreferredGuid(versions, panel.id, PREFERRED_AUDIO);
-  const durMs = Number(meta.duration_ms || panel.duration_ms || 0);
-  const ph = Math.max(0, Number(playhead || 0));
-  const durSec = durMs > 0 ? durMs / 1000 : 0;
-  const progressPct = fullyWatched ? 100 : (durSec > 0 ? Math.min(100, Math.round((ph / durSec) * 100)) : 0);
-
-  return {
-    id: panel.id,
-    preferredGuid: pref.guid,
-    seriesId: meta.series_id || panel.series_id || '',
-    seriesTitle: meta.series_title || panel.series_title || '',
-    seasonId: meta.season_id || panel.season_id || '',
-    seasonNumber: meta.season_number || panel.season_number || null,
-    episodeNumber: meta.episode_number || meta.episode || panel.episode_number || panel.episode || null,
-    title: panel.title || '',
-    description: panel.description || '',
-    durationMs: durMs,
-    thumbnail: pickImage(images, 'thumbnail', 640),
-    heroWide: pickImage(images, 'thumbnail', 1280) || pickImage(images, 'poster_wide', 1200),
-    audioLocale: pref.audioLocale || meta.audio_locale || panel.audio_locale || null,
-    playhead: ph,
-    fullyWatched: Boolean(fullyWatched),
-    progressPct: progressPct,
-    versions: normalizeVersions(versions),
-  };
-}
-
-function normalizeTrackList(raw) {
-  if (!raw) return [];
-  const out = [];
-  if (Array.isArray(raw)) {
-    for (let i = 0; i < raw.length; i += 1) {
-      const item = raw[i];
-      if (item && item.url) {
-        out.push({
-          locale: item.language || item.locale || 'und',
-          url: item.url,
-          format: item.format || 'ass',
-          isDefault: Boolean(item.is_default),
-        });
-      }
-    }
-  } else if (typeof raw === 'object') {
-    Object.keys(raw).forEach(function (locale) {
-      const item = raw[locale];
-      if (item && item.url && locale !== 'none') {
-        out.push({
-          locale: item.language || locale,
-          url: item.url,
-          format: item.format || 'ass',
-          isDefault: Boolean(item.is_default),
-        });
-      }
-    });
-  }
-  return out;
-}
-
-function buildMultipartForm(fields) {
-  const boundary = '----CrunchyTVForm' + crypto.randomBytes(8).toString('hex');
-  const parts = [];
-  Object.keys(fields).forEach(function (name) {
-    parts.push(
-      '--' + boundary + '\r\n' +
-      'Content-Disposition: form-data; name="' + name + '"\r\n\r\n' +
-      String(fields[name]) + '\r\n'
-    );
-  });
-  parts.push('--' + boundary + '--\r\n');
-  return {
-    contentType: 'multipart/form-data; boundary=' + boundary,
-    body: Buffer.from(parts.join(''), 'utf8'),
-  };
 }
 
 // ---------------- Persistent Session Store ----------------
@@ -493,45 +364,61 @@ async function applyTokenResponse(tokenJson) {
   return loadSession();
 }
 
+let refreshInFlight = null;
+
 async function ensureAccessToken(forceRefresh) {
   const s = loadSession();
   if (!forceRefresh && s.accessToken && s.expiresAt && s.expiresAt - Date.now() > TOKEN_REFRESH_SKEW_MS) {
     return s.accessToken;
   }
   if (!s.refreshToken) {
-    throw new Error('Sessão expirada ou não autenticado. Faça login via Código TV.');
+    throw createAuthExpiredError('Sessão expirada ou não autenticado. Faça login via Código TV.');
+  }
+  if (refreshInFlight) {
+    return refreshInFlight;
   }
 
-  const form = new URLSearchParams({
-    grant_type: 'refresh_token',
-    refresh_token: s.refreshToken,
-    scope: 'offline_access',
-    device_id: s.deviceId || crypto.randomUUID(),
-    device_name: DEVICE_NAME,
-    device_type: DEVICE_TYPE,
-  });
+  refreshInFlight = (async function () {
+    const form = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: s.refreshToken,
+      scope: 'offline_access',
+      device_id: s.deviceId || crypto.randomUUID(),
+      device_name: DEVICE_NAME,
+      device_type: DEVICE_TYPE,
+    });
 
-  const res = await fetchUrlWithRedirects('https://' + API_HOST + '/auth/v1/token', {
-    method: 'POST',
-    headers: baseHeaders({
-      Authorization: DEFAULT_BASIC_AUTH,
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'Etp-Anonymous-ID': crypto.randomUUID(),
-    }),
-    body: form.toString(),
-  });
+    const res = await fetchUrlWithRedirects('https://' + API_HOST + '/auth/v1/token', {
+      method: 'POST',
+      headers: baseHeaders({
+        Authorization: DEFAULT_BASIC_AUTH,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Etp-Anonymous-ID': crypto.randomUUID(),
+      }),
+      body: form.toString(),
+    });
 
-  const json = tryParseJson(res.bodyText);
-  if (res.status !== 200 || !json || !json.access_token) {
-    throw new Error(
-      'Falha ao renovar token (HTTP ' +
+    const json = tryParseJson(res.bodyText);
+    if (res.status !== 200 || !json || !json.access_token) {
+      const detail =
+        'Falha ao renovar token (HTTP ' +
         res.status +
         '): ' +
-        ((json && (json.error_description || json.error || json.code)) || res.bodyText.slice(0, 160))
-    );
-  }
-  const updated = await applyTokenResponse(json);
-  return updated.accessToken;
+        ((json && (json.error_description || json.error || json.code)) || res.bodyText.slice(0, 160));
+      if (res.status === 400 || res.status === 401) {
+        throw createAuthExpiredError(detail);
+      }
+      const err = new Error(detail);
+      err.status = res.status;
+      throw err;
+    }
+    const updated = await applyTokenResponse(json);
+    return updated.accessToken;
+  })().finally(function () {
+    refreshInFlight = null;
+  });
+
+  return refreshInFlight;
 }
 
 async function ensureAccountId() {
@@ -698,6 +585,23 @@ process.on('SIGINT', handleExitSignal);
 
 // ---------------- Luna Service Endpoints ----------------
 
+service.register('setLogLevel', function (message) {
+  const payload = message.payload || {};
+  if (!payload.level) {
+    message.respond({ returnValue: true, level: logger.getLevel() });
+    return;
+  }
+  if (!logger.setLevel(payload.level)) {
+    message.respond({
+      returnValue: false,
+      errorCode: 'INVALID_ARGUMENT',
+      errorText: 'Nível de log inválido.',
+    });
+    return;
+  }
+  message.respond({ returnValue: true, level: logger.getLevel() });
+});
+
 service.register('probeRuntime', function (message) {
   try {
     message.respond({
@@ -712,7 +616,7 @@ service.register('probeRuntime', function (message) {
       pid: process.pid,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'probeRuntime' });
   }
 });
 
@@ -729,7 +633,7 @@ service.register('getSession', async function (message) {
     }
     message.respond(Object.assign({ returnValue: true }, publicSessionInfo(loadSession())));
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getSession' });
   }
 });
 
@@ -754,17 +658,23 @@ service.register('deviceCodeInit', async function (message) {
       });
       return;
     }
+    const verificationUri = json.verification_uri_complete || (
+      json.verification_uri
+        ? (json.verification_uri + (json.verification_uri.indexOf('?') !== -1 ? '&' : '?') + 'code=' + encodeURIComponent(json.user_code))
+        : ('https://www.crunchyroll.com/activate?code=' + encodeURIComponent(json.user_code))
+    );
     message.respond({
       returnValue: true,
       status: 200,
       userCode: json.user_code,
       deviceCode: json.device_code,
       deviceId: s.deviceId,
+      verificationUri: verificationUri,
       expiresIn: json.expires_in || 300,
       interval: json.interval || 5000,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'deviceCodeInit' });
   }
 });
 
@@ -812,9 +722,10 @@ service.register('deviceCodePoll', async function (message) {
     }
 
     const updated = await applyTokenResponse(json);
+    apiCache.clear();
     message.respond(Object.assign({ returnValue: true, pending: false, status: 200 }, publicSessionInfo(updated)));
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'deviceCodePoll' });
   }
 });
 
@@ -835,9 +746,10 @@ service.register('logout', async function (message) {
         });
       } catch (e) { /* ignore */ }
     }
+    apiCache.clear();
     message.respond(Object.assign({ returnValue: true }, publicSessionInfo(clearSession())));
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'logout' });
   }
 });
 
@@ -863,7 +775,7 @@ service.register('listProfiles', async function (message) {
       : [];
     message.respond({ returnValue: true, profiles: profiles, activeProfileId: loadSession().profileId });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'listProfiles' });
   }
 });
 
@@ -983,7 +895,7 @@ service.register('getProfileHubData', async function (message) {
       customLists: customLists,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getProfileHubData' });
   }
 });
 
@@ -1015,7 +927,7 @@ service.register('getCustomListItems', async function (message) {
       items: items,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getCustomListItems' });
   }
 });
 
@@ -1054,10 +966,11 @@ service.register('switchProfile', async function (message) {
       return;
     }
     watchlistIdCache = new Set();
+    apiCache.clear();
     const updated = await applyTokenResponse(json);
     message.respond(Object.assign({ returnValue: true }, publicSessionInfo(updated)));
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'switchProfile' });
   }
 });
 
@@ -1065,7 +978,19 @@ service.register('switchProfile', async function (message) {
 
 service.register('getHomeData', async function (message) {
   try {
-    const locale = String((message.payload && message.payload.locale) || PREFERRED_LOCALE);
+    const payload = message.payload || {};
+    const locale = String(payload.locale || PREFERRED_LOCALE);
+    const cacheKey = 'home:' + cacheScopeKey() + ':' + locale;
+    if (!payload.forceRefresh) {
+      const cached = apiCache.get(cacheKey);
+      if (cached) {
+        if (watchlistIdCache.size === 0 && Array.isArray(cached.watchlistIds) && cached.watchlistIds.length > 0) {
+          watchlistIdCache = new Set(cached.watchlistIds);
+        }
+        message.respond(Object.assign({}, cached, { cached: true }));
+        return;
+      }
+    }
     const accountId = await ensureAccountId();
 
     const results = await Promise.allSettled([
@@ -1139,7 +1064,7 @@ service.register('getHomeData', async function (message) {
       recommended = (results[4].value.json.data || []).map(normalizeSeriesCard).filter(Boolean);
     }
 
-    message.respond({
+    const responseData = {
       returnValue: true,
       continueWatching: continueWatching,
       watchlist: watchlist,
@@ -1147,9 +1072,11 @@ service.register('getHomeData', async function (message) {
       recommended: recommended,
       popular: popular,
       newlyAdded: newlyAdded,
-    });
+    };
+    apiCache.set(cacheKey, responseData, HOME_CACHE_TTL_MS);
+    message.respond(responseData);
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getHomeData' });
   }
 });
 
@@ -1186,16 +1113,28 @@ service.register('searchCatalog', async function (message) {
 
     message.respond({ returnValue: true, query: query, results: results });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'searchCatalog' });
   }
 });
 
 service.register('getSeriesDetails', async function (message) {
   try {
-    const seriesId = String((message.payload && message.payload.seriesId) || '');
+    const payload = message.payload || {};
+    const seriesId = String(payload.seriesId || '');
     if (!seriesId) {
       message.respond({ returnValue: false, errorText: 'Missing seriesId.' });
       return;
+    }
+    const cacheKey = 'series:' + cacheScopeKey() + ':' + seriesId + ':' + PREFERRED_LOCALE;
+    if (!payload.forceRefresh) {
+      const cached = apiCache.get(cacheKey);
+      if (cached) {
+        message.respond(Object.assign({}, cached, {
+          inWatchlist: watchlistIdCache.has(seriesId),
+          cached: true,
+        }));
+        return;
+      }
     }
     const accountId = await ensureAccountId();
 
@@ -1247,24 +1186,37 @@ service.register('getSeriesDetails', async function (message) {
         .filter(function (c) { return c && c.id !== seriesId; });
     }
 
-    message.respond({
+    const responseData = {
       returnValue: Boolean(series),
       series: series,
       seasons: seasons,
       inWatchlist: watchlistIdCache.has(seriesId),
       related: related,
-    });
+    };
+    if (series) {
+      apiCache.set(cacheKey, responseData, SERIES_CACHE_TTL_MS);
+    }
+    message.respond(responseData);
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getSeriesDetails' });
   }
 });
 
 service.register('getSeasonEpisodes', async function (message) {
   try {
-    const seasonId = String((message.payload && message.payload.seasonId) || '');
+    const payload = message.payload || {};
+    const seasonId = String(payload.seasonId || '');
     if (!seasonId) {
       message.respond({ returnValue: false, errorText: 'Missing seasonId.' });
       return;
+    }
+    const cacheKey = 'season:' + cacheScopeKey() + ':' + seasonId + ':' + PREFERRED_LOCALE;
+    if (!payload.forceRefresh) {
+      const cached = apiCache.get(cacheKey);
+      if (cached) {
+        message.respond(Object.assign({}, cached, { cached: true }));
+        return;
+      }
     }
     const accountId = await ensureAccountId();
     const out = await apiRequest(
@@ -1310,9 +1262,11 @@ service.register('getSeasonEpisodes', async function (message) {
       } catch (e) { /* non-fatal */ }
     }
 
-    message.respond({ returnValue: true, seasonId: seasonId, episodes: episodes });
+    const responseData = { returnValue: true, seasonId: seasonId, episodes: episodes };
+    apiCache.set(cacheKey, responseData, SEASON_CACHE_TTL_MS);
+    message.respond(responseData);
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getSeasonEpisodes' });
   }
 });
 
@@ -1340,10 +1294,12 @@ service.register('toggleWatchlist', async function (message) {
     if (ok) {
       if (add) watchlistIdCache.add(seriesId);
       else watchlistIdCache.delete(seriesId);
+      apiCache.invalidatePrefix('home:');
+      apiCache.invalidatePrefix('series:');
     }
     message.respond({ returnValue: ok, status: out.res.status, inWatchlist: ok ? add : watchlistIdCache.has(seriesId) });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'toggleWatchlist' });
   }
 });
 
@@ -1375,13 +1331,24 @@ service.register('startPlayback', async function (message) {
         data && data.error !== undefined && data.reason
           ? String(data.error) + ': ' + String(data.reason)
           : (data && (data.error || data.message || data.code)) || res.bodyText.slice(0, 300) || 'Playback failed';
+      const cfBlocked = isCloudflareBlocked(res.status, res.headers, res.bodyText);
+      const errInfo = classifyServiceError(new Error(errDetail), {
+        status: res.status,
+        cloudflareBlocked: cfBlocked,
+        bodyText: errDetail,
+        isAuthEndpoint: res.status === 401,
+      });
+      logger.warn('[service] ' + errInfo.errorCode + ' op=startPlayback status=' + res.status + ' ' + errDetail);
       message.respond({
         returnValue: false,
         status: res.status,
         elapsedMs: res.elapsedMs,
-        cloudflareBlocked: isCloudflareBlocked(res.status, res.headers, res.bodyText),
+        cloudflareBlocked: cfBlocked,
         prevRelease: prevRelease,
-        errorText: errDetail,
+        errorCode: errInfo.errorCode,
+        errorText: errInfo.errorText,
+        authExpired: errInfo.authExpired,
+        retryable: errInfo.retryable,
       });
       return;
     }
@@ -1444,13 +1411,17 @@ service.register('startPlayback', async function (message) {
       upNext: upNext,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'startPlayback' });
   }
 });
 
 service.register('savePlayhead', async function (message) {
   const payload = message.payload || {};
   const result = await saveRemotePlayhead(payload.contentId, payload.playhead);
+  if (result.saved) {
+    apiCache.invalidatePrefix('home:');
+    apiCache.invalidatePrefix('season:');
+  }
   message.respond(Object.assign({ returnValue: result.saved }, result));
 });
 
@@ -1466,21 +1437,28 @@ service.register('keepAlivePlayback', async function (message) {
       return;
     }
 
-    const token = await ensureAccessToken(false);
-    const form = buildMultipartForm({ position: String(playhead) });
-    const url =
-      PLAY_SERVICE_BASE + '/v1/token/' + encodeURIComponent(episodeId) + '/' +
-      encodeURIComponent(playToken) + '/keepAlive?playhead=' + playhead;
+    const sendKeepAlive = async function (bearerToken) {
+      const form = buildMultipartForm({ position: String(playhead) });
+      const url =
+        PLAY_SERVICE_BASE + '/v1/token/' + encodeURIComponent(episodeId) + '/' +
+        encodeURIComponent(playToken) + '/keepAlive?playhead=' + playhead;
+      return fetchUrlWithRedirects(url, {
+        method: 'PATCH',
+        headers: baseHeaders({
+          Authorization: 'Bearer ' + bearerToken,
+          'Content-Type': form.contentType,
+        }),
+        body: form.body,
+        timeoutMs: 10000,
+      });
+    };
 
-    const res = await fetchUrlWithRedirects(url, {
-      method: 'PATCH',
-      headers: baseHeaders({
-        Authorization: 'Bearer ' + token,
-        'Content-Type': form.contentType,
-      }),
-      body: form.body,
-      timeoutMs: 10000,
-    });
+    let token = await ensureAccessToken(false);
+    let res = await sendKeepAlive(token);
+    if (res.status === 401 && loadSession().refreshToken) {
+      token = await ensureAccessToken(true);
+      res = await sendKeepAlive(token);
+    }
 
     if (activePlayback && activePlayback.playToken === playToken) {
       activePlayback.lastKeepAliveAt = new Date().toISOString();
@@ -1499,7 +1477,7 @@ service.register('keepAlivePlayback', async function (message) {
       playhead: playhead,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'keepAlivePlayback' });
   }
 });
 
@@ -1510,6 +1488,8 @@ service.register('stopPlayback', async function (message) {
     const playhead = Number(payload.playhead || 0);
     if (epId && playhead > 5) {
       await saveRemotePlayhead(epId, playhead);
+      apiCache.invalidatePrefix('home:');
+      apiCache.invalidatePrefix('season:');
     }
     const result = await releaseActivePlayback(
       String(payload.reason || 'user_stop'),
@@ -1518,7 +1498,7 @@ service.register('stopPlayback', async function (message) {
     );
     message.respond(Object.assign({ returnValue: true }, result));
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'stopPlayback' });
   }
 });
 
@@ -1527,7 +1507,8 @@ service.register('getSubtitleVtt', async function (message) {
     const payload = message.payload || {};
     const url = String(payload.url || '');
     const locale = String(payload.locale || '');
-    if (!url || !url.startsWith('https://')) {
+    if (!url || !isAllowedUrl(url)) {
+      if (url) logDenied('subtitle', url);
       message.respond({ returnValue: false, errorText: 'Invalid subtitle URL.' });
       return;
     }
@@ -1536,6 +1517,7 @@ service.register('getSubtitleVtt', async function (message) {
       method: 'GET',
       headers: baseHeaders({ Accept: '*/*' }),
       timeoutMs: 15000,
+      restrictHosts: true,
     });
     if (res.status !== 200) {
       message.respond({ returnValue: false, status: res.status, locale: locale, errorText: 'Falha ao baixar legenda.' });
@@ -1553,7 +1535,7 @@ service.register('getSubtitleVtt', async function (message) {
       elapsedMs: res.totalElapsedMs || res.elapsedMs,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'getSubtitleVtt' });
   }
 });
 
@@ -1561,8 +1543,9 @@ service.register('proxyFetch', async function (message) {
   try {
     const payload = message.payload || {};
     const url = String(payload.url || '');
-    if (!url || !url.startsWith('https://')) {
-      message.respond({ returnValue: false, errorText: 'Only https:// URLs are supported.' });
+    if (!url || !isAllowedUrl(url)) {
+      if (url) logDenied('proxyFetch', url);
+      message.respond({ returnValue: false, errorText: 'URL host not allowed.' });
       return;
     }
 
@@ -1570,18 +1553,37 @@ service.register('proxyFetch', async function (message) {
     const reqHeaders = Object.assign({}, payload.headers || {});
     if (!reqHeaders['User-Agent'] && !reqHeaders['user-agent']) reqHeaders['User-Agent'] = DEFAULT_USER_AGENT;
     if (!reqHeaders['Accept-Encoding'] && !reqHeaders['accept-encoding']) reqHeaders['Accept-Encoding'] = 'gzip, deflate, br';
+    delete reqHeaders.Authorization;
+    delete reqHeaders.authorization;
     if (payload.injectAuth) {
+      if (!canInjectAuth(url)) {
+        logDenied('injectAuth', url);
+        message.respond({ returnValue: false, errorText: 'Auth injection not allowed for this host.' });
+        return;
+      }
       const token = await ensureAccessToken(false);
       reqHeaders.Authorization = 'Bearer ' + token;
     }
 
     const body = payload.bodyBase64 ? Buffer.from(payload.bodyBase64, 'base64') : null;
-    const res = await fetchUrlWithRedirects(url, {
+    let res = await fetchUrlWithRedirects(url, {
       method: method,
       headers: reqHeaders,
       body: body,
       timeoutMs: payload.timeoutMs || REQUEST_TIMEOUT_MS,
+      restrictHosts: true,
     });
+    if (payload.injectAuth && res.status === 401 && loadSession().refreshToken) {
+      const refreshed = await ensureAccessToken(true);
+      reqHeaders.Authorization = 'Bearer ' + refreshed;
+      res = await fetchUrlWithRedirects(url, {
+        method: method,
+        headers: reqHeaders,
+        body: body,
+        timeoutMs: payload.timeoutMs || REQUEST_TIMEOUT_MS,
+        restrictHosts: true,
+      });
+    }
 
     let outBuf = res.bodyBuf;
     let unwrappedWidevine = false;
@@ -1610,6 +1612,6 @@ service.register('proxyFetch', async function (message) {
       byteLength: outBuf.length,
     });
   } catch (err) {
-    message.respond({ returnValue: false, errorText: err.message || String(err) });
+    respondError(message, err, { op: 'proxyFetch' });
   }
 });

@@ -2,8 +2,8 @@
  *
  * Adapted for 10-Foot UI on LG webOS 25 (1920x1080, 60 fps):
  *   - GPU-only animations (transform, opacity) on all cards & rails
- *   - backdrop-filter strictly on static chrome (Top Nav platter, glass CTA buttons, side drawers)
- *   - ZERO backdrop-filter on scrolling cards/thumbnails/rails
+ *   - Avoid live backdrop-filter on webOS GPU; use high-opacity dark translucent materials
+ *   - Keep will-change strictly on actively moving/focused elements
  *   - All :hover states converted to deterministic remote .is-focused states
  */
 
@@ -127,7 +127,6 @@ button, input {
   background: var(--color-system-gray-6);
   border-radius: 8px;
   animation: skelPulse 1.5s var(--ease-std) infinite;
-  will-change: opacity;
   pointer-events: none;
 }
 .skel-title { width: 440px; height: 48px; border-radius: 12px; margin-bottom: 14px; }
@@ -192,8 +191,8 @@ button, input {
   background: radial-gradient(circle at 50% 38%, #26201c 0%, #000000 70%);
 }
 .login-card {
-  width: 640px;
-  padding: 52px 56px;
+  width: 960px;
+  padding: 48px 56px;
   border-radius: var(--radius-panel);
   background: rgba(28, 28, 30, 0.92);
   box-shadow: 0 36px 100px rgba(0, 0, 0, 0.8), inset 0 0 0 0.75px rgba(255, 255, 255, 0.18);
@@ -206,16 +205,88 @@ button, input {
   letter-spacing: -0.025em;
 }
 .login-desc {
-  margin: 0 auto 28px;
-  max-width: 480px;
+  margin: 0 auto 30px;
+  max-width: 700px;
   font-size: 18px;
   line-height: 1.48;
   color: var(--ink-secondary);
 }
 .login-desc strong { color: var(--ink-primary); font-weight: 600; }
+.login-methods {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 40px;
+  margin-bottom: 26px;
+}
+.login-method-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.login-qr-box {
+  width: 248px;
+  height: 248px;
+  padding: 12px;
+  border-radius: 20px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+.login-qr-box.is-loading {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+.login-qr-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.login-divider {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 220px;
+  color: var(--ink-tertiary);
+  font-size: 15px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.login-divider::before,
+.login-divider::after {
+  content: "";
+  width: 1px;
+  flex: 1;
+  background: rgba(255, 255, 255, 0.16);
+}
+.login-method-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-width: 340px;
+}
+.login-method-label {
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+.login-method-label strong { color: var(--ink-primary); font-weight: 600; }
+.login-method-hint {
+  font-size: 15px;
+  color: var(--ink-tertiary);
+  min-height: 20px;
+}
 .login-code {
   display: inline-block;
-  margin-bottom: 20px;
+  margin-bottom: 0;
   padding: 16px 36px;
   border-radius: 16px;
   background: #000000;
@@ -262,9 +333,7 @@ button, input {
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.34);
 }
 .btn-action.btn-glass {
-  background: rgba(40, 40, 40, 0.72);
-  backdrop-filter: saturate(220%) blur(20px);
-  -webkit-backdrop-filter: saturate(220%) blur(20px);
+  background: rgba(38, 38, 42, 0.84);
   box-shadow: inset 0 0 0 0.75px var(--glass-stroke), 0 10px 30px rgba(0, 0, 0, 0.28);
   color: var(--ink-primary);
 }
@@ -363,9 +432,7 @@ button, input {
   width: 110px;
   height: 110px;
   border-radius: 55px;
-  background: var(--material-regular-dark);
-  backdrop-filter: blur(40px) saturate(180%);
-  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  background: rgba(34, 34, 38, 0.94);
   border: 1px solid var(--hairline);
   box-shadow: 0 4px 48px rgba(0, 0, 0, 0.40);
   overflow: hidden;
@@ -373,7 +440,7 @@ button, input {
   transform: scale(1) translateZ(0);
   opacity: 1;
   pointer-events: auto;
-  will-change: left, top, width, height, border-radius, transform, opacity;
+  will-change: transform, opacity;
   transition-property: left, top, width, height, border-radius, transform, opacity;
   transition-duration: var(--dur-spring-menu);
   transition-timing-function: cubic-bezier(0.25, 0.5, 0.5, 1);
@@ -382,8 +449,14 @@ button, input {
 
 .side-menu.state-hidden .side-menu-surface {
   opacity: 0;
+  visibility: hidden;
   transform: scale(0.8) translateZ(0);
   pointer-events: none;
+}
+
+.side-menu.state-pill .side-menu-surface,
+.side-menu.state-expanded .side-menu-surface {
+  visibility: visible;
 }
 
 .side-menu.state-expanded .side-menu-surface {
@@ -652,9 +725,7 @@ button, input {
   top: 176px;
   padding: 24px;
   border-radius: var(--radius-profile-switcher);
-  background: var(--material-regular-dark);
-  backdrop-filter: blur(40px) saturate(180%);
-  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  background: rgba(34, 34, 38, 0.95);
   border: 1px solid var(--hairline);
   box-shadow: 0 4px 48px rgba(0, 0, 0, 0.25);
   transform-origin: top left;
@@ -760,9 +831,7 @@ button, input {
   width: 560px;
   padding: 44px 48px;
   border-radius: var(--radius-xxl);
-  background: var(--material-regular-dark);
-  backdrop-filter: blur(40px) saturate(180%);
-  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  background: rgba(34, 34, 38, 0.96);
   border: 1px solid var(--hairline);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
   text-align: center;
@@ -1007,13 +1076,13 @@ button, input {
   cursor: pointer;
   color: var(--label-primary);
   transform-origin: center;
-  transform: translateZ(0) scale(1);
+  transform: scale(1);
   transition: transform var(--dur-focus-out) cubic-bezier(0.2, 0.9, 0.3, 1), opacity var(--dur-focus-out) ease;
-  will-change: transform;
 }
 .card.is-focused {
   transform: translateZ(0) scale(var(--focus-scale, 1.122));
   transition-duration: var(--dur-focus-in);
+  will-change: transform;
   z-index: 12;
 }
 .card.is-pressed {
@@ -1033,14 +1102,13 @@ button, input {
   border-radius: inherit;
   pointer-events: none;
   z-index: 4;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow: 0 40px 45px rgba(0, 0, 0, 0.30);
+  border: 2px solid rgba(255, 255, 255, 0.42);
   opacity: 0;
-  will-change: opacity;
   transition: opacity var(--dur-focus-out) ease;
 }
 .card.is-focused .card-media-wrap::before {
   opacity: 1;
+  box-shadow: 0 18px 28px rgba(0, 0, 0, 0.48);
   transition-duration: var(--dur-focus-in);
 }
 
@@ -1049,7 +1117,6 @@ button, input {
   overflow: hidden;
   border-radius: var(--radius-m);
   background: var(--color-system-gray-6);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
 .card-media img {
   display: block;
@@ -1059,12 +1126,12 @@ button, input {
 }
 
 /* Grid C (16:9, 4 cols): 410x231, r=20, gap=40 */
-.card-landscape { width: 410px; }
+.card-landscape { width: 410px; --focus-scale: 1.122; --press-scale: 1.061; }
 .card-landscape .card-media-wrap,
 .card-landscape .card-media { width: 410px; height: 231px; }
 
 /* Grid E (2:3 portrait): 260x390, r=20, gap=40 */
-.card-portrait { width: 260px; }
+.card-portrait { width: 260px; --focus-scale: 1.1923; --press-scale: 1.0962; }
 .card-portrait .card-media-wrap,
 .card-portrait .card-media { width: 260px; height: 390px; }
 
@@ -1383,9 +1450,7 @@ button, input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--settings-button-platter);
-  backdrop-filter: saturate(220%) blur(20px);
-  -webkit-backdrop-filter: saturate(220%) blur(20px);
+  background: rgba(38, 38, 42, 0.84);
   box-shadow: inset 0 0 0 1px var(--hairline-hc), 0 10px 30px rgba(0, 0, 0, 0.28);
   color: var(--label-primary);
   cursor: pointer;
@@ -1494,9 +1559,7 @@ button, input {
   max-height: 720px;
   padding: 28px;
   border-radius: var(--radius-xxl);
-  background: var(--material-regular-dark);
-  backdrop-filter: blur(40px) saturate(180%);
-  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  background: rgba(34, 34, 38, 0.96);
   border: 1px solid var(--hairline);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
   display: flex;
@@ -1595,6 +1658,8 @@ button, input {
   flex: 0 0 auto;
   width: 410px;
   height: auto;
+  --focus-scale: 1.122;
+  --press-scale: 1.061;
   border: 0;
   padding: 0;
   background: transparent;
@@ -1606,13 +1671,13 @@ button, input {
   overflow: visible;
   box-shadow: none;
   transform-origin: center top;
-  transform: translateZ(0) scale(1);
+  transform: scale(1);
   transition: transform var(--dur-focus-out) cubic-bezier(0.2, 0.9, 0.3, 1);
-  will-change: transform;
 }
 .episode-card.is-focused {
   transform: translateZ(0) scale(var(--focus-scale, 1.122));
   transition-duration: var(--dur-focus-in);
+  will-change: transform;
   z-index: 12;
 }
 .episode-card.is-pressed {
@@ -1632,14 +1697,13 @@ button, input {
   border-radius: inherit;
   pointer-events: none;
   z-index: 4;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow: 0 40px 45px rgba(0, 0, 0, 0.30);
+  border: 2px solid rgba(255, 255, 255, 0.42);
   opacity: 0;
-  will-change: opacity;
   transition: opacity var(--dur-focus-out) ease;
 }
 .episode-card.is-focused .ep-card-media-wrap::before {
   opacity: 1;
+  box-shadow: 0 18px 28px rgba(0, 0, 0, 0.48);
   transition-duration: var(--dur-focus-in);
 }
 .ep-card-media {
@@ -1649,7 +1713,6 @@ button, input {
   border-radius: var(--radius-m);
   overflow: hidden;
   background: var(--color-system-gray-6);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
 .ep-card-media img {
   width: 100%;
@@ -1923,9 +1986,7 @@ button, input {
 /* ---------- Player Floating Menu Styling ---------- */
 .player-drawer {
   border-radius: var(--radius-l);
-  background: rgba(30, 30, 30, 0.90);
-  backdrop-filter: blur(40px) saturate(180%);
-  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  background: rgba(24, 24, 28, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: 0 18px 56px rgba(0, 0, 0, 0.65);
   display: flex;
@@ -2179,6 +2240,7 @@ button, input {
 .player-error.visible { display: flex; }
 .player-error-title { font-size: 28px; font-weight: 700; color: #ffffff; }
 .player-error-msg { font-size: 18px; color: var(--ink-secondary); max-width: 640px; margin-bottom: 10px; }
+.player-error-actions { display: flex; align-items: center; justify-content: center; gap: 16px; }
 
 /* Skip Intro / Credits button (fade 400ms linear) */
 .skip-btn {

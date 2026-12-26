@@ -222,20 +222,27 @@ CrunchyTV/
 │   ├── icon.png                  # Ícone 80×80
 │   ├── largeIcon.png             # Ícone 130×130
 │   ├── brandIcon.png             # Ícone 128×128
-│   ├── splashBackground.png      # Tela de abertura 1920×1080
+│   ├── splashBackground.jpg      # Tela de abertura 1920×1080
 │   ├── vendor/
 │   │   └── shaka-player.compiled.js
 │   └── js/
-│       ├── bridge.js             # Cliente Luna Service Bus
+│       ├── logger.js             # Logs com nível no frontend (padrão error)
+│       ├── bridge.js             # Cliente Luna Service Bus (não-rejeitante)
 │       ├── nav.js                # Motor de foco geométrico e teclas remotas
 │       ├── shell.js              # TabbedPage, Menu Lateral morph e máquina de Back
-│       ├── player.js             # Shaka Player, Widevine DRM, WebVTT e HUD
-│       └── app.js                # Orquestração de views, cache, esqueletos e estado
+│       ├── player.js             # Shaka Player (lazy), Widevine DRM, WebVTT e HUD
+│       ├── qrcode.js             # Gerador QR Code ISO/IEC 18004 zero-dependência
+│       └── app.js                # Orquestração de views, esqueletos e estado
 ├── service/
 │   ├── package.json              # Manifesto do serviço webOS
-│   ├── services.json             # Registro de com.crunchytv.app.service
-│   ├── service.js                # Backend Node.js (auth, catálogo, perfil e playback)
-│   └── assToVtt.js               # Conversor .ass -> WebVTT sem dependências externas
+│   ├── services.json             # Registro Luna Service Bus
+│   ├── cache.js                  # Cache TTL em memória (home/série/temporada)
+│   ├── errors.js                 # Classificação de erros e mensagens PT-BR
+│   ├── hosts.js                  # Allowlist de hosts (anti open-proxy)
+│   ├── logger.js                 # Logs com nível e redação de tokens
+│   ├── normalizers.js            # Normalizadores puros de catálogo e mídia
+│   ├── assToVtt.js               # Conversor .ass -> WebVTT sem dependências externas
+│   └── service.js                # Backend Node.js (auth, catálogo, perfil e playback)
 ├── store-assets/                 # Banners, ícones, capturas 1080p e demo em vídeo/WebP
 ├── LICENSE                       # Licença MIT
 └── package.json
