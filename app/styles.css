@@ -191,8 +191,8 @@ button, input {
   background: radial-gradient(circle at 50% 38%, #26201c 0%, #000000 70%);
 }
 .login-card {
-  width: 640px;
-  padding: 52px 56px;
+  width: 960px;
+  padding: 48px 56px;
   border-radius: var(--radius-panel);
   background: rgba(28, 28, 30, 0.92);
   box-shadow: 0 36px 100px rgba(0, 0, 0, 0.8), inset 0 0 0 0.75px rgba(255, 255, 255, 0.18);
@@ -205,16 +205,88 @@ button, input {
   letter-spacing: -0.025em;
 }
 .login-desc {
-  margin: 0 auto 28px;
-  max-width: 480px;
+  margin: 0 auto 30px;
+  max-width: 700px;
   font-size: 18px;
   line-height: 1.48;
   color: var(--ink-secondary);
 }
 .login-desc strong { color: var(--ink-primary); font-weight: 600; }
+.login-methods {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 40px;
+  margin-bottom: 26px;
+}
+.login-method-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.login-qr-box {
+  width: 248px;
+  height: 248px;
+  padding: 12px;
+  border-radius: 20px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+.login-qr-box.is-loading {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+.login-qr-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.login-divider {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 220px;
+  color: var(--ink-tertiary);
+  font-size: 15px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.login-divider::before,
+.login-divider::after {
+  content: "";
+  width: 1px;
+  flex: 1;
+  background: rgba(255, 255, 255, 0.16);
+}
+.login-method-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-width: 340px;
+}
+.login-method-label {
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+.login-method-label strong { color: var(--ink-primary); font-weight: 600; }
+.login-method-hint {
+  font-size: 15px;
+  color: var(--ink-tertiary);
+  min-height: 20px;
+}
 .login-code {
   display: inline-block;
-  margin-bottom: 20px;
+  margin-bottom: 0;
   padding: 16px 36px;
   border-radius: 16px;
   background: #000000;

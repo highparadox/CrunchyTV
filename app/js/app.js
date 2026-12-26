@@ -10,7 +10,9 @@
   var splashView = document.getElementById('splashView');
   var splashStatus = document.getElementById('splashStatus');
   var loginView = document.getElementById('loginView');
+  var loginQrBox = document.getElementById('loginQrBox');
   var loginCode = document.getElementById('loginCode');
+  var loginExpiry = document.getElementById('loginExpiry');
   var loginStatus = document.getElementById('loginStatus');
   var btnRegenCode = document.getElementById('btnRegenCode');
   var shellView = document.getElementById('shellView');
@@ -1752,6 +1754,11 @@
 
   async function startDeviceLogin() {
     stopDevicePoll();
+    if (loginQrBox) {
+      clearChildren(loginQrBox);
+      loginQrBox.classList.add('is-loading');
+    }
+    if (loginExpiry) loginExpiry.textContent = '';
     loginCode.textContent = '------';
     loginStatus.textContent = 'Gerando código de ativação...';
     nav.setMatrix([{ id: 'login', elements: [btnRegenCode], rememberCol: false }], 0, 0);
@@ -1762,8 +1769,24 @@
       loginStatus.textContent = 'Erro ao gerar código: ' + friendlyError(init, 'verifique a conexão');
       return;
     }
-    loginCode.textContent = init.userCode;
-    loginStatus.textContent = 'Aguardando ativação em crunchyroll.com/activate...';
+    loginCode.textContent = String(init.userCode || '').toUpperCase();
+    if (loginExpiry && init.expiresIn) {
+      var mins = Math.max(1, Math.round(Number(init.expiresIn) / 60));
+      loginExpiry.textContent = 'Válido por ' + mins + ' min';
+    }
+    if (loginQrBox && global.CrunchyQR && typeof global.CrunchyQR.renderSvg === 'function') {
+      try {
+        var activationUrl = init.verificationUri ||
+          ('https://www.crunchyroll.com/activate?code=' + encodeURIComponent(init.userCode));
+        var qrSvg = global.CrunchyQR.renderSvg(activationUrl, { label: 'QR Code para ativar CrunchyTV' });
+        clearChildren(loginQrBox);
+        loginQrBox.appendChild(qrSvg);
+        loginQrBox.classList.remove('is-loading');
+      } catch (qrErr) {
+        logApp('warn', ['[app:qr]', qrErr && qrErr.message]);
+      }
+    }
+    loginStatus.textContent = 'Escaneie o QR Code ou digite o código em crunchyroll.com/activate...';
 
     var pollNetFailures = 0;
     pollTimer = setInterval(async function () {

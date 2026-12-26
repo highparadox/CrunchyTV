@@ -658,12 +658,18 @@ service.register('deviceCodeInit', async function (message) {
       });
       return;
     }
+    const verificationUri = json.verification_uri_complete || (
+      json.verification_uri
+        ? (json.verification_uri + (json.verification_uri.indexOf('?') !== -1 ? '&' : '?') + 'code=' + encodeURIComponent(json.user_code))
+        : ('https://www.crunchyroll.com/activate?code=' + encodeURIComponent(json.user_code))
+    );
     message.respond({
       returnValue: true,
       status: 200,
       userCode: json.user_code,
       deviceCode: json.device_code,
       deviceId: s.deviceId,
+      verificationUri: verificationUri,
       expiresIn: json.expires_in || 300,
       interval: json.interval || 5000,
     });
